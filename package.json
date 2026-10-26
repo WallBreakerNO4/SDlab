@@ -22,7 +22,7 @@
     "@lobehub/icons": "^5.23.1",
     "@supabase/ssr": "^0.8.0",
     "@supabase/supabase-js": "^2.118.0",
-    "@tanstack/react-virtual": "^3.14.21",
+    "@tanstack/react-virtual": "^3.14.22",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -31,8 +31,8 @@
     "fast-blurhash": "^1.2.0",
     "fuse.js": "^7.5.0",
     "input-otp": "^1.5.0",
-    "lucide-react": "^1.60.0",
-    "next": "^16.4.2",
+    "lucide-react": "^1.61.0",
+    "next": "^16.4.3",
     "next-intl": "^4.14.9",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.8.1",
@@ -40,7 +40,7 @@
     "react-day-picker": "^9.14.0",
     "react-dom": "19.2.3",
     "react-markdown": "^10.1.0",
-    "react-resizable-panels": "^4.14.7",
+    "react-resizable-panels": "^4.15.0",
     "shadcn": "^3.8.5",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
@@ -48,7 +48,7 @@
     "vaul": "^1.1.2"
   },
   "devDependencies": {
-    "@opennextjs/cloudflare": "^1.20.12",
+    "@opennextjs/cloudflare": "^1.20.13",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/js-yaml": "^4.0.9",
@@ -57,14 +57,14 @@
     "@types/react-dom": "^19.3.0",
     "dotenv-cli": "^11.0.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.4.2",
+    "eslint-config-next": "^16.4.3",
     "js-yaml": "^4.3.2",
     "prettier": "3.8.1",
     "react-grab": "^0.1.50",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "wrangler": "^4.151.3"
+    "wrangler": "^4.152.0"
   },
-  "packageManager": "pnpm@12.14.0"
+  "packageManager": "pnpm@12.15.0"
 }
