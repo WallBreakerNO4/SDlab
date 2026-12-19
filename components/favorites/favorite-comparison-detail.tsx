@@ -342,6 +342,7 @@ export default function FavoriteComparisonDetail({
                                 alt={`${favorite.label} × ${model.name ?? model.run_dir}`}
                                 currentUserId={user.id}
                                 grant={access?.grant ?? null}
+                                privateProof={slide.item.private_key_proof ?? null}
                                 onRefreshViewAccess={async () => access ?? null}
                               />
                             ) : (
@@ -476,6 +477,7 @@ function DetailDialog({
     variants: open ? (slide?.item.display ?? null) : null,
     currentUserId: userId,
     grant: access?.grant ?? null,
+    privateProof: open ? (slide?.item.private_key_proof ?? null) : null,
     onRefreshViewAccess: async () => access,
   });
   const isLoaded = src !== null && loadedSrc === src;

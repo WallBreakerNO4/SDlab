@@ -28,6 +28,7 @@ type UseRenderableVariantSourceOptions = {
   variants: VariantSources | null;
   currentUserId: string | null;
   grant: string | null;
+  privateProof?: string | null;
   onRefreshViewAccess: () => Promise<RunViewAccess | null>;
   cacheOnly?: boolean;
 };
@@ -36,6 +37,7 @@ export function useRenderableVariantSource({
   variants,
   currentUserId,
   grant,
+  privateProof = null,
   onRefreshViewAccess,
   cacheOnly = false,
 }: UseRenderableVariantSourceOptions) {
@@ -125,7 +127,9 @@ export function useRenderableVariantSource({
             ? await loadPrivateImageObjectUrl({
                 userId,
                 cacheKey: variantCacheKey,
-                url: privateObjectProxyUrl(variant.key, accessGrant),
+                url: privateObjectProxyUrl(variant.key, accessGrant, {
+                  proof: privateProof,
+                }),
                 signal: controller.signal,
               })
             : null;
@@ -155,7 +159,9 @@ export function useRenderableVariantSource({
               const objectUrl = await loadPrivateImageObjectUrl({
                 userId,
                 cacheKey: variantCacheKey,
-                url: privateObjectProxyUrl(variant.key, refreshedAccess.grant),
+                url: privateObjectProxyUrl(variant.key, refreshedAccess.grant, {
+                  proof: privateProof,
+                }),
                 signal: controller.signal,
               });
 
@@ -203,6 +209,7 @@ export function useRenderableVariantSource({
     grant,
     onRefreshViewAccess,
     preferredVariant,
+    privateProof,
   ]);
 
   return {

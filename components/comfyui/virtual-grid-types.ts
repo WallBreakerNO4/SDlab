@@ -26,6 +26,7 @@ export type RowItem = {
   meta: RowMeta;
   thumb: VariantSources | null;
   display: VariantSources | null;
+  private_key_proof: string | null;
 };
 
 export type RowCell = {
@@ -96,6 +97,7 @@ export type SelectedCellPreview = {
     height: number | null;
     thumb: VariantSources | null;
     display: VariantSources | null;
+    privateProof: string | null;
     thumbLoaded: boolean;
     blurhash: string | null;
   }>;

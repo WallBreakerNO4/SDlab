@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { RunViewAccess } from "@/app/models/[runDir]/model-detail-types";
+import { isNsfwEnabled } from "@/lib/env/public";
+import { PRIVATE_ROW_CACHE_VERSION } from "@/lib/private-object-constants";
 import {
   privateObjectProxyUrl,
   publicObjectUrl,
@@ -20,8 +22,10 @@ function makeGlobalCacheKey(
   releaseId: string,
   viewerVariant: string,
   yIndex: number,
+  cacheVersion: string | null = null,
 ): string {
-  return `${runDir}/${releaseId}/${viewerVariant}/${yIndex}`;
+  const versionSuffix = cacheVersion ? `@${cacheVersion}` : "";
+  return `${runDir}/${releaseId}/${viewerVariant}${versionSuffix}/${yIndex}`;
 }
 
 type UseVirtualGridRowsOptions = {
@@ -38,8 +42,10 @@ function buildRowManifestUrl(options: {
   releaseId: string;
   showNsfw: boolean;
   viewAccess: RunViewAccess | null;
+  cacheVersion?: string | null;
 }): string {
-  const { runDir, yIndex, releaseId, showNsfw, viewAccess } = options;
+  const { runDir, yIndex, releaseId, showNsfw, viewAccess, cacheVersion } =
+    options;
   if (!viewAccess) {
     return publicObjectUrl(
       `runs/${runDir}/view/v2/${releaseId}/rows/public/${yIndex}.json`,
@@ -50,6 +56,7 @@ function buildRowManifestUrl(options: {
   return privateObjectProxyUrl(
     `runs/${runDir}/view/v2/${releaseId}/rows/${viewerVariant}/${yIndex}.json`,
     viewAccess.grant,
+    { cacheVersion },
   );
 }
 
@@ -80,11 +87,18 @@ export function useVirtualGridRows({
       ? "auth_nsfw"
       : "auth_sfw"
     : "public";
+  const privateRowCacheVersion =
+    viewAccess && !showNsfw && !isNsfwEnabled()
+      ? PRIVATE_ROW_CACHE_VERSION
+      : null;
+  const cacheViewerVariant = privateRowCacheVersion
+    ? `${viewerVariant}@${privateRowCacheVersion}`
+    : viewerVariant;
 
   useEffect(() => {
     if (!releaseId) return;
     let didHydrate = false;
-    const prefix = `${runDir}/${releaseId}/${viewerVariant}/`;
+    const prefix = `${runDir}/${releaseId}/${cacheViewerVariant}/`;
     for (const [key, cached] of globalRowCache) {
       if (key.startsWith(prefix) && !rowCacheRef.current.has(cached.yIndex)) {
         rowCacheRef.current.set(cached.yIndex, cached);
@@ -95,7 +109,7 @@ export function useVirtualGridRows({
       // eslint-disable-next-line react-hooks/set-state-in-effect -- hydration triggers re-render
       setRowCacheVersion((value) => value + 1);
     }
-  }, [runDir, releaseId, viewerVariant]);
+  }, [cacheViewerVariant, runDir, releaseId]);
 
   const doFetchRow = useCallback(
     async (yIndex: number): Promise<void> => {
@@ -114,6 +128,7 @@ export function useVirtualGridRows({
               releaseId: rid,
               showNsfw,
               viewAccess: access,
+              cacheVersion: privateRowCacheVersion,
             }),
             {
               signal: controller.signal,
@@ -192,12 +207,9 @@ export function useVirtualGridRows({
           makeGlobalCacheKey(
             runDir,
             rid,
-            viewAccess
-              ? showNsfw
-                ? "auth_nsfw"
-                : "auth_sfw"
-              : "public",
+            viewerVariant,
             yIndex,
+            privateRowCacheVersion,
           ),
           readyRow,
         );
@@ -219,7 +231,15 @@ export function useVirtualGridRows({
         flushPendingRef.current();
       }
     },
-    [onRefreshViewAccess, releaseId, runDir, showNsfw, viewAccess],
+    [
+      onRefreshViewAccess,
+      privateRowCacheVersion,
+      releaseId,
+      runDir,
+      showNsfw,
+      viewAccess,
+      viewerVariant,
+    ],
   );
 
   const requestRow = useCallback(

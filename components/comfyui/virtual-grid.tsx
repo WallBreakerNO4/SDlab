@@ -658,6 +658,7 @@ function VirtualGridContent({
           height: item.height,
           thumb: item.thumb,
           display: item.display,
+          privateProof: item.private_key_proof ?? null,
           thumbLoaded: thumbKey
             ? loadedThumbKeysRef.current.has(thumbKey)
             : false,

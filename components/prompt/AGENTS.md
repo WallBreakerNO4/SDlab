@@ -6,7 +6,7 @@
 ## 概览
 
 - 本目录是「Prompt 法典浏览器」（路由 `/[locale]/prompts`）的全部客户端组件：把结构化 Prompt（Tag / Choice / CharacterBlock）渲染为可交互卡片，支持目标模型切换、权重模式切换、Choice 选择、复制格式化文本、TOC 章节导航、Ctrl+F 式匹配导航。
-- 数据源是构建期产物 `public/data/prompts/index.json` + `public/data/prompts/files/<id>.json`，由 `lib/prompt-data-loader.ts` 通过 `fetch("/data/prompts/...")` 加载；本目录组件不直接读取 `data/prompt-codex/` 源 YAML。
+- 数据源是按 NSFW 开关生成的静态子集 `public/data/prompts/index.json` + `public/data/prompts/files/<id>.json`（目录 git 忽略），由 `lib/prompt-data-loader.ts` 通过 `fetch("/data/prompts/...")` 加载；本目录组件不直接读取 `data/prompt-codex/` 源 YAML。
 - 状态边界由两个 Context 承载：`lib/prompt-model-context.tsx`（目标模型 + 权重模式，持久化到 localStorage）与 `lib/prompt-choice-context.tsx`（用户在 Choice 节点上的选择）。页面入口 `app/[locale]/prompts/page.tsx` 用 `ModelProvider` + `ChoiceProvider` 包裹本目录组件。
 - 渲染管线：`prompt-browser-page.tsx`（页面骨架 + 数据加载 + 过滤 + 快捷键）→ `prompt-toc-sidebar.tsx`（左侧目录）+ `prompt-entry-list.tsx`（虚拟滚动条目列表）→ `prompt-entry-card.tsx`（单条目卡片）→ `prompt-renderer.tsx`（节点递归渲染）→ `tag-node.tsx` / `choice-node.tsx` / `character-block.tsx`。
 - 登录门控：`prompt-browser-page.tsx` 在未登录时渲染登录引导并挂载 `AuthLoginDialog`；法典浏览需要登录态。
@@ -41,7 +41,7 @@
 ## 反模式
 
 - 不要在本目录组件里直接 `fetch("/data/prompts/...")`；数据加载统一经 `lib/prompt-data-loader.ts`（带缓存）。
-- 不要把 `data/prompt-codex/*.yaml` 当运行时数据源；那是源资产，运行时只消费 `public/data/prompts/*.json`。
+- 不要把 `data/prompt-codex/*.yaml` 当运行时数据源；那是源资产，运行时只消费生成的 `public/data/prompts/*.json` 静态子集。
 - 不要在 Tag/Choice 渲染里硬编码模型格式（如手写 `(text:1.5)`）；格式化逻辑只在 `lib/prompt-formatter.ts`。
 - 不要绕过 `useChoices()` 直接改 selections；也不要把 selections 提升到页面级 useState（会破坏 Context 更新边界）。
 - 不要在条目列表里全量渲染；条目数量可达数千，必须走虚拟滚动。

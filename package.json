@@ -3,13 +3,13 @@
   "version": "0.7.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "dev:local": "dotenv -e .env.local-db -- next dev",
+    "dev": "tsx loaders/run-next-command.ts dev",
+    "dev:local": "dotenv -e .env.local-db -- tsx loaders/run-next-command.ts dev",
     "guides:build": "tsx loaders/model-guide-data-builder.ts",
     "predev": "pnpm guides:build",
-    "build": "next build",
+    "build": "tsx loaders/run-next-command.ts build",
     "prebuild": "pnpm guides:build",
-    "start": "next start",
+    "start": "tsx loaders/run-next-command.ts start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
@@ -47,6 +47,7 @@
     "vaul": "^1.1.2"
   },
   "devDependencies": {
+    "@next/env": "16.5.3",
     "@opennextjs/cloudflare": "^1.21.1",
     "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.3.5",

@@ -1,3 +1,8 @@
+import {
+  filterPromptIndexForNsfw,
+  isNsfwPromptFileId,
+} from "@/lib/prompt-visibility"
+import { isNsfwEnabled } from "@/lib/env/public"
 import type { FileIndex, FileData } from "@/lib/prompt-types"
 
 let indexCache: FileIndex | null = null
@@ -7,11 +12,14 @@ export async function loadIndex(): Promise<FileIndex> {
   if (indexCache) return indexCache
   const res = await fetch("/data/prompts/index.json")
   if (!res.ok) throw new Error("Failed to load prompt index")
-  indexCache = (await res.json()) as FileIndex
+  indexCache = filterPromptIndexForNsfw((await res.json()) as FileIndex)
   return indexCache
 }
 
 export async function loadFileData(fileId: string): Promise<FileData> {
+  if (!isNsfwEnabled() && isNsfwPromptFileId(fileId)) {
+    throw new Error(`Failed to load prompt file data: ${fileId}`)
+  }
   if (fileDataCache.has(fileId)) {
     return fileDataCache.get(fileId)!
   }

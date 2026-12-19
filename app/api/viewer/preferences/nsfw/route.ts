@@ -3,11 +3,10 @@ import {
   setViewerShowNsfwPreference,
 } from "@/lib/server-user-preferences";
 import { createSupabaseAuthClient } from "@/lib/supabase-auth";
+import { isNsfwEnabled } from "@/lib/env/public";
 import {
-  DEFAULT_SHOW_NSFW,
-  parseViewerShowNsfwCookieValue,
+  resolveViewerShowNsfwPreference,
   setViewerShowNsfwCookie,
-  VIEWER_SHOW_NSFW_COOKIE,
 } from "@/lib/viewer-nsfw-cookie";
 import { NextResponse } from "next/server";
 
@@ -27,16 +26,8 @@ function parseBody(value: unknown): { show_nsfw: boolean } | null {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const rawCookie = request.headers.get("cookie");
-  const cookieEntry = rawCookie
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${VIEWER_SHOW_NSFW_COOKIE}=`));
-  const value = cookieEntry?.slice(VIEWER_SHOW_NSFW_COOKIE.length + 1);
   return Response.json({
-    show_nsfw: value === undefined
-      ? DEFAULT_SHOW_NSFW
-      : parseViewerShowNsfwCookieValue(value),
+    show_nsfw: resolveViewerShowNsfwPreference(request.headers.get("cookie")),
   });
 }
 
@@ -52,6 +43,11 @@ export async function PATCH(request: Request): Promise<Response> {
 
     const supabase = await createSupabaseAuthClient();
     const user = await requireViewerForPreferenceWrite(supabase);
+
+    if (!isNsfwEnabled()) {
+      // 关闭期间不写入 Supabase / cookie，保留用户已有偏好以便重新启用后恢复。
+      return NextResponse.json({ show_nsfw: false });
+    }
 
     await setViewerShowNsfwPreference(supabase, {
       userId: user.id,

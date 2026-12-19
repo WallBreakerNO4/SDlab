@@ -18,6 +18,7 @@ import { UserPreferencesProvider } from "@/components/user-preferences-provider"
 import { Toaster } from "@/components/ui/sonner";
 import { WebVitals } from "@/components/web-vitals";
 import { createSupabaseAuthClient } from "@/lib/supabase-auth";
+import { isNsfwEnabled } from "@/lib/env/public";
 import {
   THEME_COOKIE_NAME,
   THEME_STORAGE_KEY,
@@ -104,11 +105,13 @@ export default async function LocaleLayout({
   const initialThemeStyle = initialTheme
     ? getThemeInlineStyle(initialTheme)
     : undefined;
+  const nsfwEnabled = isNsfwEnabled();
   const initialShowNsfwCookie = cookieStore.get(VIEWER_SHOW_NSFW_COOKIE)?.value;
   const initialShowNsfw =
-    initialShowNsfwCookie === undefined
+    nsfwEnabled &&
+    (initialShowNsfwCookie === undefined
       ? DEFAULT_SHOW_NSFW
-      : parseViewerShowNsfwCookieValue(initialShowNsfwCookie);
+      : parseViewerShowNsfwCookieValue(initialShowNsfwCookie));
 
   return (
     <html

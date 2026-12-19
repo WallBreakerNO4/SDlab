@@ -4,6 +4,15 @@ type PublicEnv = {
   r2PublicBaseUrl: string;
 };
 
+/** 未设置时保持原有 NSFW 行为；仅显式 false（忽略大小写与空白）关闭。 */
+export function parseNsfwEnabledValue(value: string | undefined): boolean {
+  return value?.trim().toLowerCase() !== "false";
+}
+
+export function isNsfwEnabled(): boolean {
+  return parseNsfwEnabledValue(process.env.NEXT_PUBLIC_NSFW_ENABLED);
+}
+
 function readRequiredValue(
   value: string | undefined,
   ...keys: string[]

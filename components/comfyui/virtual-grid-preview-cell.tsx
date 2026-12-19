@@ -108,6 +108,7 @@ export function VirtualGridPreviewCell({
           }
           currentUserId={currentUserId}
           grant={grant}
+          privateProof={representativeItem?.private_key_proof ?? null}
           onRefreshViewAccess={onRefreshViewAccess}
           locked={isLocked}
           onLockedClick={onRequireLogin}

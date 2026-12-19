@@ -1,6 +1,8 @@
 import { privateObjectProxyUrl } from "@/lib/r2-url";
 import { normalizeRowPayload } from "@/components/comfyui/virtual-grid-utils";
 import type { RowPayload } from "@/components/comfyui/virtual-grid-types";
+import { isNsfwEnabled } from "@/lib/env/public";
+import { PRIVATE_ROW_CACHE_VERSION } from "@/lib/private-object-constants";
 import type {
   ComparisonCatalogPage,
   ComparisonSlice,
@@ -104,12 +106,17 @@ export async function fetchComparisonRow(
   yIndex: number,
   signal?: AbortSignal,
 ): Promise<RowPayload | null> {
-  const cacheKey = `${runDir}/${releaseId}/${viewerVariant}/${yIndex}`;
+  const rowCacheVersion =
+    viewerVariant === "auth_sfw" && !isNsfwEnabled()
+      ? PRIVATE_ROW_CACHE_VERSION
+      : null;
+  const cacheKey = `${runDir}/${releaseId}/${viewerVariant}${rowCacheVersion ? `@${rowCacheVersion}` : ""}/${yIndex}`;
   const cached = rowCache.get(cacheKey);
   if (cached) return cached;
   const url = privateObjectProxyUrl(
     `runs/${runDir}/view/v2/${releaseId}/rows/${viewerVariant}/${yIndex}.json`,
     grant,
+    { cacheVersion: rowCacheVersion },
   );
   const response = await fetch(url, { cache: "force-cache", signal });
   if (response.status === 404) return null;
