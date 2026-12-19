@@ -1,4 +1,8 @@
 import { getPublicEnv } from "@/lib/env/public";
+import {
+  PRIVATE_OBJECT_CACHE_VERSION_QUERY_PARAM,
+  PRIVATE_OBJECT_PROOF_QUERY_PARAM,
+} from "@/lib/private-object-constants";
 
 const ALLOWED_PREFIX = "runs/";
 
@@ -28,10 +32,26 @@ export function publicObjectUrl(r2Key: string): string {
   return `${readPublicBaseUrl()}/${encodePathSegments(r2Key)}`;
 }
 
-export function privateObjectProxyUrl(r2Key: string, grant: string): string {
+export function privateObjectProxyUrl(
+  r2Key: string,
+  grant: string,
+  options: {
+    proof?: string | null;
+    cacheVersion?: string | null;
+  } = {},
+): string {
   validateR2Key(r2Key);
   const url = new URL("/api/private-object", "http://localhost");
   url.searchParams.set("key", r2Key);
   url.searchParams.set("grant", grant);
+  if (options.proof) {
+    url.searchParams.set(PRIVATE_OBJECT_PROOF_QUERY_PARAM, options.proof);
+  }
+  if (options.cacheVersion) {
+    url.searchParams.set(
+      PRIVATE_OBJECT_CACHE_VERSION_QUERY_PARAM,
+      options.cacheVersion,
+    );
+  }
   return `${url.pathname}${url.search}`;
 }

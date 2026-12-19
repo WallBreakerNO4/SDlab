@@ -363,6 +363,9 @@ export function normalizeRowPayload(
                     meta,
                     thumb,
                     display,
+                    private_key_proof: getNonEmptyString(
+                      item.private_key_proof,
+                    ),
                   };
                 })
                 .filter((value): value is RowItem => value !== null)

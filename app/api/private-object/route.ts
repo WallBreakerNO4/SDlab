@@ -1,7 +1,19 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
+import { isNsfwEnabled } from "@/lib/env/public";
+import {
+  addAdvanceKeyProofsToRowManifest,
+  authorizePrivateObjectRequest,
+  buildTransformedRowEtag,
+  PRIVATE_ROW_CACHE_VERSION,
+} from "@/lib/private-object-access";
+import { PRIVATE_OBJECT_PROOF_QUERY_PARAM } from "@/lib/private-object-constants";
 import { writeR2HttpMetadata } from "@/lib/r2-response";
-import { verifyRunMediaGrant } from "@/lib/run-media-grant";
+import {
+  createRunAdvanceKeyProof,
+  verifyRunAdvanceKeyProof,
+  verifyRunMediaGrant,
+} from "@/lib/run-media-grant";
 import { buildPrivateObjectCacheUrl } from "@/lib/style-comparison";
 
 export const runtime = "nodejs";
@@ -10,51 +22,29 @@ function jsonError(status: number, message: string): Response {
   return Response.json({ error: message }, { status });
 }
 
-function isAllowedPrivateObjectKey(
-  key: string,
-  claims: ReturnType<typeof verifyRunMediaGrant>,
-): boolean {
-  if (!claims) {
-    return false;
-  }
-
-  if (!key.startsWith(`runs/${claims.run_dir}/`)) {
-    return false;
-  }
-
-  if (
-    key.startsWith(
-      `runs/${claims.run_dir}/view/v2/${claims.release_id}/rows/${claims.viewer_variant}/`,
-    )
-  ) {
-    return key.endsWith(".json");
-  }
-
-  if (
-    claims.viewer_variant === "auth_nsfw" &&
-    key === `runs/${claims.run_dir}/view/v2/${claims.release_id}/bootstrap.nsfw.json`
-  ) {
-    return true;
-  }
-
-  const fileName = key.split("/").pop() ?? "";
-  const isAllowedVariantFile =
-    (fileName.startsWith("display_") || fileName.startsWith("thumb_")) &&
-    (fileName.endsWith(".webp") || fileName.endsWith(".avif"));
-  return isAllowedVariantFile;
-}
-
 export async function GET(request: Request): Promise<Response> {
   try {
     const url = new URL(request.url);
     const key = url.searchParams.get("key")?.trim();
     const grant = url.searchParams.get("grant")?.trim();
+    const proof =
+      url.searchParams.get(PRIVATE_OBJECT_PROOF_QUERY_PARAM)?.trim() || null;
     if (!key || !grant) {
       return jsonError(400, "Invalid private object request");
     }
 
     const claims = verifyRunMediaGrant(grant);
-    if (!isAllowedPrivateObjectKey(key, claims)) {
+    if (!claims) {
+      return jsonError(403, "Access denied");
+    }
+    const access = authorizePrivateObjectRequest({
+      key,
+      claims,
+      nsfwEnabled: isNsfwEnabled(),
+      proofToken: proof,
+      verifyProof: verifyRunAdvanceKeyProof,
+    });
+    if (!access.allowed) {
       return jsonError(403, "Access denied");
     }
 
@@ -63,10 +53,15 @@ export async function GET(request: Request): Promise<Response> {
       caches?: { default?: Cache };
     }).caches;
     const edgeCache = cacheStorage?.default;
-    const cacheRequest = new Request(buildPrivateObjectCacheUrl(request.url));
+    const cacheRequest = new Request(
+      buildPrivateObjectCacheUrl(
+        request.url,
+        access.transformRowManifest ? PRIVATE_ROW_CACHE_VERSION : undefined,
+      ),
+    );
 
-    // Authorization is deliberately completed before this lookup. The cache key
-    // omits the grant, but it can only be reached by a request with a valid grant.
+    // Authorization (grant, key scope and closed-mode proof) is deliberately
+    // completed before this lookup. The cache key omits grant/proof.
     if (edgeCache) {
       const cached = await edgeCache.match(cacheRequest);
       if (cached) {
@@ -86,19 +81,43 @@ export async function GET(request: Request): Promise<Response> {
       return jsonError(404, "Object not found");
     }
 
+    let responseBody: BodyInit = object.body;
+    let responseEtag = object.httpEtag;
+    let responseContentLength = object.size;
+    if (access.transformRowManifest) {
+      const transformed = addAdvanceKeyProofsToRowManifest(
+        await object.text(),
+        {
+          runDir: claims.run_dir,
+          releaseId: claims.release_id,
+          signProof: (proofClaims) => createRunAdvanceKeyProof(proofClaims),
+        },
+      );
+      if (!transformed.ok) {
+        return jsonError(403, "Access denied");
+      }
+      responseBody = transformed.json;
+      responseContentLength = new TextEncoder().encode(
+        transformed.json,
+      ).byteLength;
+      responseEtag = buildTransformedRowEtag(object.httpEtag);
+    }
+
     const ifNoneMatch = request.headers.get("If-None-Match");
-    if (ifNoneMatch && ifNoneMatch === object.httpEtag) {
+    if (ifNoneMatch && ifNoneMatch === responseEtag) {
       const headers = new Headers();
-      headers.set("ETag", object.httpEtag);
+      headers.set("ETag", responseEtag);
       return new Response(null, { status: 304, headers });
     }
 
     const headers = new Headers();
     writeR2HttpMetadata(headers, object);
+    if (access.transformRowManifest && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
     const isJson = key.endsWith(".json");
-    // 启用边缘缓存：s-maxage=82800 (23 小时) < grant TTL 24 小时，
-    // 保证 CDN 缓存先于 grant 过期失效，不违反 TTL 兑底。
-    // grant 共享化后同一 release 的所有用户 URL 一致，边缘缓存跨用户复用。
+    // 边缘缓存响应本身不带 grant；每次请求都先验证有效 grant 与 proof。
+    // 同一 release 的 URL 一致，内容响应跨用户复用；
     // max-age 较短让浏览器在 SWR 窗口内主动重验证，避免持有过于陈旧的图。
     headers.set(
       "Cache-Control",
@@ -106,9 +125,9 @@ export async function GET(request: Request): Promise<Response> {
         ? "max-age=300, s-maxage=82800"
         : "max-age=3600, s-maxage=82800, stale-while-revalidate=86400",
     );
-    headers.set("Content-Length", String(object.size));
-    headers.set("ETag", object.httpEtag);
-    const response = new Response(object.body, { status: 200, headers });
+    headers.set("Content-Length", String(responseContentLength));
+    headers.set("ETag", responseEtag);
+    const response = new Response(responseBody, { status: 200, headers });
     if (edgeCache) {
       // Cache API writes are intentionally detached from the response path.
       ctx.waitUntil(edgeCache.put(cacheRequest, response.clone()));

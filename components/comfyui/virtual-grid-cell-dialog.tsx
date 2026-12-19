@@ -60,17 +60,20 @@ export function VirtualGridCellDialog({
   const currentDisplayVariants = currentItem?.display ?? null;
   const currentPreviewVariants = currentItem?.thumb ?? null;
   const currentDisplayCacheVariants = currentItem?.display ?? null;
+  const privateProof = currentItem?.privateProof ?? null;
   const previewWasLoaded = Boolean(currentItem?.thumbLoaded);
   const { src: currentPreviewUrl } = useRenderableVariantSource({
     variants: currentPreviewVariants,
     currentUserId,
     grant,
+    privateProof,
     onRefreshViewAccess,
   });
   const { src: cachedDisplayUrl } = useRenderableVariantSource({
     variants: currentDisplayCacheVariants,
     currentUserId,
     grant,
+    privateProof,
     onRefreshViewAccess,
     cacheOnly: true,
   });
@@ -78,6 +81,7 @@ export function VirtualGridCellDialog({
     variants: currentDisplayVariants,
     currentUserId,
     grant,
+    privateProof,
     onRefreshViewAccess,
   });
   const currentDownloadUrl = fetchedDisplayUrl ?? cachedDisplayUrl ?? null;

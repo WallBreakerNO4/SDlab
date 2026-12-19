@@ -70,6 +70,7 @@ import {
 import { ComparisonInProgressNote } from "./comparison-in-progress-note";
 import {
   buildComparisonBlurhashLookup,
+  buildVisibleComparisonXColumns,
   getComparisonBlurhash,
   getComparisonPlaceholderBlurhash,
   getHorizontalModelWindow,
@@ -185,6 +186,7 @@ function ComparisonImage({
         alt={alt}
         currentUserId={userId}
         grant={access?.grant ?? null}
+        privateProof={slide.item.private_key_proof ?? null}
         onRefreshViewAccess={onRefresh}
       />
     </button>
@@ -223,6 +225,7 @@ function ComparisonDialog({
     variants: open ? (slide?.item.display ?? null) : null,
     currentUserId: userId,
     grant: access?.grant ?? null,
+    privateProof: open ? (slide?.item.private_key_proof ?? null) : null,
     onRefreshViewAccess: onRefresh,
   });
   const isLoaded = src !== null && loadedSrc === src;
@@ -878,7 +881,10 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
                 </Link>
                 <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
                   {getSceneColumnDescription(
-                    model.x_columns,
+                    buildVisibleComparisonXColumns(
+                      model.x_columns,
+                      showNsfw,
+                    ),
                     getSyncedHeaderXIndex(model.run_dir),
                     locale,
                   )}

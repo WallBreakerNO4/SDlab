@@ -10,10 +10,13 @@ import {
 import type { User } from "@supabase/supabase-js";
 
 import { useAuth } from "@/components/auth-provider";
+import { resolveEffectiveViewerShowNsfw } from "@/lib/viewer-nsfw-cookie";
+import { isNsfwEnabled } from "@/lib/env/public";
 
 type UserPreferencesContextValue = {
   showNsfw: boolean;
   setShowNsfw: (value: boolean) => Promise<void>;
+  nsfwEnabled: boolean;
 };
 
 const UserPreferencesContext =
@@ -37,12 +40,14 @@ export function UserPreferencesProvider({
   initialShowNsfw: boolean;
 }) {
   const { user } = useAuth();
+  const nsfwEnabled = isNsfwEnabled();
 
   return (
     <UserPreferencesProviderState
       key={user?.id ?? "anonymous"}
       user={user}
-      initialShowNsfw={user ? initialShowNsfw : false}
+      nsfwEnabled={nsfwEnabled}
+      initialShowNsfw={user && nsfwEnabled ? initialShowNsfw : false}
     >
       {children}
     </UserPreferencesProviderState>
@@ -52,18 +57,26 @@ export function UserPreferencesProvider({
 function UserPreferencesProviderState({
   children,
   initialShowNsfw,
+  nsfwEnabled,
   user,
 }: {
   children: React.ReactNode;
   initialShowNsfw: boolean;
+  nsfwEnabled: boolean;
   user: User | null;
 }) {
-  const [showNsfw, setShowNsfwState] = useState(initialShowNsfw);
-  const effectiveShowNsfw = user ? showNsfw : false;
+  const [showNsfw, setShowNsfwState] = useState(
+    nsfwEnabled ? initialShowNsfw : false,
+  );
+  const effectiveShowNsfw = resolveEffectiveViewerShowNsfw(
+    showNsfw,
+    Boolean(user),
+    nsfwEnabled,
+  );
 
   const setShowNsfw = useCallback(
     async (value: boolean) => {
-      if (!user) {
+      if (!user || !nsfwEnabled) {
         return;
       }
 
@@ -80,12 +93,12 @@ function UserPreferencesProviderState({
 
       setShowNsfwState(value);
     },
-    [user],
+    [nsfwEnabled, user],
   );
 
   const value = useMemo(
-    () => ({ showNsfw: effectiveShowNsfw, setShowNsfw }),
-    [effectiveShowNsfw, setShowNsfw],
+    () => ({ showNsfw: effectiveShowNsfw, setShowNsfw, nsfwEnabled }),
+    [effectiveShowNsfw, nsfwEnabled, setShowNsfw],
   );
 
   return (

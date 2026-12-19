@@ -15,6 +15,7 @@ type GridImageProps = {
   alt: string;
   currentUserId: string | null;
   grant: string | null;
+  privateProof?: string | null;
   onRefreshViewAccess: () => Promise<RunViewAccess | null>;
   /** When true, show only the blurhash with a lock overlay instead of the real image. */
   locked?: boolean;
@@ -31,6 +32,7 @@ export function GridImage({
   alt,
   currentUserId,
   grant,
+  privateProof = null,
   onRefreshViewAccess,
   locked,
   onLockedClick,
@@ -44,6 +46,7 @@ export function GridImage({
       variants: thumbVariants,
       currentUserId,
       grant,
+      privateProof,
       onRefreshViewAccess,
     });
   const isGloballyLoaded =

@@ -31,7 +31,7 @@
   - 静态页面 Markdown 源文件，由 `app/[locale]/privacy-policy/page.tsx` 根据 locale 选择渲染
 - `data/prompt-codex/`
   - Prompt 法典源 YAML（所长 NovelAI 个人法典 2026.5.20 版），文件体量巨大（数十 MB）；属于「源材料」而非主链路直接消费资产。
-  - 运行时（`components/prompt/`）只消费由其派生的 `public/data/prompts/*.json` 构建产物，不直接读取本目录 YAML。
+  - 运行时（`components/prompt/`）只消费由其派生的 `public/data/prompts/*.json` 静态子集（构建期按 NSFW 开关生成、目录 git 忽略），不直接读取本目录 YAML。
 - `data/model-guides/`
   - 模型使用指南源 Markdown（`*.md` + `*.en.md` 变体），frontmatter 含 `model_key` / `locale` / `title` / 可选 `draft`。
   - 构建期由 `loaders/model-guide-data-builder.ts`（`pnpm guides:build`）编译为 `lib/generated/model-guides.ts`；`draft: true` 的草稿不进入公开指南索引。
@@ -41,7 +41,7 @@
 - `data/models/*/config.yaml`、`data/prompts/**/*.yaml` 都是主链路直接消费的资产；改 schema 前先检查 `runner_config.py`、`prompt_grid.py` 和测试契约。
 - `workflow.anima_artist_mixer: true` 仅适用于 `backend=comfyui` + `model.family=anima`；目标 `api.json` 必须包含符合 runner 校验的 `AnimaArtistCrossAttn` / `AnimaArtistPack` 引用链。
 - NovelAI 模型目录（`backend=novelai`）无需 workflow/api.json；`model.key` 必须落在 `scripts/generation/novelai_client.py` 的模型白名单内，V5 机型自动触发生成前电量预检。
-- `data/prompt-codex/*.yaml` 是 Prompt 法典浏览器的源资产，但 Web 侧运行时不直接读取；改 schema 需要同步更新 `lib/prompt-types.ts` 与生成 `public/data/prompts/*.json` 的离线流程。
+- `data/prompt-codex/*.yaml` 是 Prompt 法典浏览器的源资产，但 Web 侧运行时不直接读取；改 schema 需要同步更新 `lib/prompt-types.ts` 与 `loaders/prompt-data-builder.ts` 的生成契约（构建/开发入口会按开关重新生成 `public/data/prompts/*.json`）。
 - CSV 更像"源材料"，YAML 更像"已编译资产"；默认优先更新转换脚本，再决定是否重生成 YAML。
 
 ## 反模式
@@ -59,7 +59,7 @@
 | --- | --- | --- |
 | `models/` | 生图流水线 | 仅 Python 生图链路 |
 | `prompts/` | 生图流水线 | 仅 Python 生图链路（X/Y prompt 资产） |
-| `prompt-codex/` | 网站 | 仅 Web 构建（→ `public/data/prompts/*.json`） |
+| `prompt-codex/` | 网站 | 仅 Web 构建（→ `public/data/prompts/*.json` 按开关生成，git 忽略） |
 | `model-guides/` | 网站 | 仅 Web 构建（→ `lib/generated/model-guides.ts`） |
 | `info-page*.md`、`privacy-policy-page*.md` | 网站 | 仅 Web 页面渲染 |
 

@@ -278,6 +278,9 @@ next-env.d.ts
 # !lib/**/*.tsx
 # !lib/AGENTS.md
 
+# Prompt 法典静态产物（构建/开发/启动入口按 NSFW 开关从 data/prompt-codex 生成）
+/public/data/prompts/
+
 # Playwright
 node_modules/
 /test-results/

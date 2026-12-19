@@ -63,7 +63,7 @@
 │   └── model-guides/       # 模型引导文章 Markdown（含 .en.md 变体）
 ├── hooks/                  # 共享前端行为
 ├── loaders/                # 自定义 Webpack loader + 数据构建脚本（见 loaders/AGENTS.md）
-├── public/                 # 静态资源（favicon + data/prompts 法典 JSON 产物）
+├── public/                 # 静态资源（favicon + 生成的 data/prompts 法典 JSON 子集）
 ├── types/                  # Next 生成类型（只读）
 ├── middleware.ts           # I18N 路由 + Supabase session refresh
 ├── CONTEXT.md              # 领域术语表（domain 文档，与 docs/adr/ 配套）
@@ -115,7 +115,7 @@
 | 404 页                | `app/[locale]/not-found.tsx`                                                                         | 客户端 404 页 + i18n + 回首页链接                                                 |
 | Prompt 法典浏览器     | `app/[locale]/prompts/page.tsx` + `components/prompt/`                                               | 登录门控 + ModelProvider/ChoiceProvider + 客户端加载 `public/data/prompts/*.json` |
 | Prompt 法典浏览器组件 | `components/prompt/AGENTS.md`                                                                        | TOC + 虚拟滚动条目 + Tag/Choice/多角色渲染 + 格式化复制                           |
-| Prompt 法典数据产物   | `public/data/prompts/index.json`、`public/data/prompts/files/*.json`                                 | 构建期产物，由源 YAML `data/prompt-codex/*.yaml` 生成；运行时只消费 JSON          |
+| Prompt 法典数据产物   | `public/data/prompts/index.json`、`public/data/prompts/files/*.json`                                 | 构建/开发入口按构建期 NSFW 开关由源 YAML `data/prompt-codex/*.yaml` 生成（目录 git 忽略），生产 start 仅复用构建产物；运行时只消费 JSON |
 | 浏览者 NSFW 偏好 API  | `app/api/viewer/preferences/nsfw/route.ts`                                                           | GET 读 cookie / PATCH 写 Supabase `user_preferences` + cookie                     |
 | Web Vitals 上报       | `app/api/telemetry/web-vitals/route.ts`                                                              | 接收 `console.log` 记录，204 空响应，不落库                                       |
 | 画师串收藏页          | `app/[locale]/favorites/page.tsx` + `components/favorites/favorites-page.tsx`                        | 登录门控 + 快照 label + 跨模型跳转 + noindex                                      |

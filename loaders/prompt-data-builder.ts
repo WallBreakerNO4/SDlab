@@ -1,161 +1,116 @@
 /**
  * Prompt 数据构建脚本
  * 读取 data/prompt-codex/*.yaml → 生成 public/data/prompts/ 下的 JSON 文件
- *
- * 用法: pnpm tsx data/prompt-codex/build-data.ts
  */
-import * as fs from "fs"
-import * as path from "path"
-import * as yaml from "js-yaml"
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-const DATA_DIR = path.resolve("data/prompt-codex")
-const OUTPUT_DIR = path.resolve("public/data/prompts")
+import * as yaml from "js-yaml";
 
-// --- 类型定义 (与 lib/prompt-types.ts 共享) ---
+import { parseNsfwEnabledValue } from "../lib/env/public";
+import { isNsfwPromptFileId } from "../lib/prompt-visibility";
+import type {
+  Entry,
+  FileData,
+  FileIndex,
+  FileInfo,
+  Prompt,
+  TocNode,
+} from "../lib/prompt-types";
 
-interface TagNode {
-  type: "tag"
-  text: string
-  weight: number
-  comment?: string
-  placeholder?: boolean
-}
-
-interface ChoiceNode {
-  type: "choice"
-  weight: number
-  options: PromptNode[][]
-  allow_empty: boolean
-}
-
-type PromptNode = TagNode | ChoiceNode
-
-interface CharacterBlock {
-  id: number
-  tags: PromptNode[]
-  notes: string[]
-}
-
-interface Prompt {
-  base: PromptNode[]
-  characters: CharacterBlock[]
-  comments: string[]
-}
-
-interface Variant {
-  name: string
-  prompt: Prompt
-  notes?: string
-}
-
-interface Entry {
-  id: string
-  name: string
-  path: string[]
-  prompt: Prompt
-  notes?: string
-  variants?: Variant[]
-}
-
-interface TocNode {
-  title: string
-  level: number
-  children?: TocNode[]
-}
-
-interface FileData {
-  toc: TocNode[]
-  entries: Entry[]
-}
-
-interface FileInfo {
-  id: string
-  title: string
-  filename: string
-  entryCount: number
-}
-
-// --- 工具函数 ---
-
-function ensureDir(dir: string) {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
-}
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+export const PROMPT_ASSETS_PREPARED_ENV = "SDLAB_PROMPT_ASSETS_PREPARED";
+const PROMPT_SOURCE_RELATIVE = path.join("data", "prompt-codex");
+const PROMPT_OUTPUT_RELATIVE = path.join("public", "data", "prompts");
 
 function buildTocTree(obj: Record<string, unknown>, level = 0): TocNode[] {
-  const result: TocNode[] = []
+  const result: TocNode[] = [];
   for (const key of Object.keys(obj || {})) {
-    const node = obj[key] as Record<string, unknown> | undefined
-    const hasEntries = node && Array.isArray(node.entries) && node.entries.length > 0
-    const childKeys = Object.keys(node || {}).filter((k) => k !== "entries")
-    const hasChildren = childKeys.length > 0
+    const node = obj[key] as Record<string, unknown> | undefined;
+    const hasEntries =
+      node && Array.isArray(node.entries) && node.entries.length > 0;
+    const childKeys = Object.keys(node || {}).filter((k) => k !== "entries");
+    const hasChildren = childKeys.length > 0;
 
-    const tocNode: TocNode = { title: key, level }
+    const tocNode: TocNode = { title: key, level };
 
     if (hasChildren) {
-      const children: TocNode[] = []
+      const children: TocNode[] = [];
       for (const childKey of childKeys) {
-        const childNode = node![childKey] as Record<string, unknown> | undefined
+        const childNode = node![childKey] as Record<string, unknown> | undefined;
         const childHasContent =
-          (childNode && Array.isArray(childNode.entries) && childNode.entries.length > 0) ||
-          Object.keys(childNode || {}).some((k) => k !== "entries")
+          (childNode &&
+            Array.isArray(childNode.entries) &&
+            childNode.entries.length > 0) ||
+          Object.keys(childNode || {}).some((k) => k !== "entries");
         if (childHasContent) {
-          const built = buildTocTree({ [childKey]: childNode }, level + 1)
-          children.push(...built)
+          const built = buildTocTree({ [childKey]: childNode }, level + 1);
+          children.push(...built);
         }
       }
       if (children.length > 0) {
-        tocNode.children = children
+        tocNode.children = children;
       }
     }
 
     if (hasEntries || tocNode.children) {
-      result.push(tocNode)
+      result.push(tocNode);
     }
   }
-  return result
+  return result;
 }
 
 function collectEntries(
   obj: Record<string, unknown>,
   pathSegments: string[] = [],
   fileId: string,
-  entries: Entry[] = []
+  entries: Entry[] = [],
 ): Entry[] {
   if (obj && Array.isArray(obj.entries)) {
     for (let i = 0; i < obj.entries.length; i++) {
-      const raw = obj.entries[i] as Record<string, unknown>
+      const raw = obj.entries[i] as Record<string, unknown>;
       const entry: Entry = {
         id: `${fileId}--${pathSegments.join("--")}--${i}`,
         name: (raw.name as string) || "",
         path: [...pathSegments],
-        prompt: (raw.prompt as Prompt) || { base: [], characters: [], comments: [] },
+        prompt: (raw.prompt as Prompt) || {
+          base: [],
+          characters: [],
+          comments: [],
+        },
         notes: raw.notes as string | undefined,
-      }
+      };
       if (raw.variants && (raw.variants as unknown[]).length > 0) {
         entry.variants = (raw.variants as unknown[]).map((v: unknown) => {
-          const vObj = v as Record<string, unknown>
+          const vObj = v as Record<string, unknown>;
           return {
             name: vObj.name as string,
-            prompt: (vObj.prompt as Prompt) || { base: [], characters: [], comments: [] },
+            prompt: (vObj.prompt as Prompt) || {
+              base: [],
+              characters: [],
+              comments: [],
+            },
             notes: vObj.notes as string | undefined,
-          }
-        })
+          };
+        });
       }
-      entries.push(entry)
+      entries.push(entry);
     }
   }
 
   for (const key of Object.keys(obj || {})) {
-    if (key === "entries") continue
-    const child = obj[key] as Record<string, unknown> | undefined
+    if (key === "entries") continue;
+    const child = obj[key] as Record<string, unknown> | undefined;
     if (typeof child === "object" && child !== null) {
-      collectEntries(child, [...pathSegments, key], fileId, entries)
+      collectEntries(child, [...pathSegments, key], fileId, entries);
     }
   }
 
-  return entries
+  return entries;
 }
 
 function cleanFileId(filename: string): string {
@@ -166,105 +121,118 @@ function cleanFileId(filename: string): string {
     .replace(/所长/g, "")
     .replace(/一般所长整理/g, "")
     .replace(/（[^）]*版[^）]*）/g, "")
-    .trim()
+    .trim();
 
-  if (base.includes("常规")) return "normal"
+  if (base.includes("常规")) return "normal";
   // 不分上下的色色文件统一用 nsfw
-  if (base.includes("色色")) return "nsfw"
-  return base.replace(/\s+/g, "-").replace(/[^a-zA-Z0-9一-龥_-]/g, "").toLowerCase()
+  if (base.includes("色色")) return "nsfw";
+  return base
+    .replace(/\s+/g, "-")
+    .replace(/[^a-zA-Z0-9一-龥_-]/g, "")
+    .toLowerCase();
 }
 
 function cleanTitle(filename: string): string {
-  const base = filename.replace(/\.yaml$/i, "")
+  const base = filename.replace(/\.yaml$/i, "");
 
-  if (base.includes("常规")) return "常规法典"
-  if (base.includes("色色")) return "色色法典"
+  if (base.includes("常规")) return "常规法典";
+  if (base.includes("色色")) return "色色法典";
 
   return base
     .replace(/（[^）]*版[^）]*）/g, "")
     .replace(/所长/g, "")
-    .trim()
+    .trim();
 }
 
-function countTocNodes(nodes: TocNode[]): number {
-  let count = nodes.length
-  for (const n of nodes) {
-    if (n.children) count += countTocNodes(n.children)
-  }
-  return count
-}
+export type GeneratePromptAssetsOptions = {
+  rootDir: string;
+  nsfwEnabled: boolean;
+  sourceDir?: string;
+  outputDir?: string;
+};
 
-// --- 主流程 ---
-
-async function main() {
-  ensureDir(OUTPUT_DIR)
-  ensureDir(path.join(OUTPUT_DIR, "files"))
+/** 按开关从 YAML 重新生成 public/data/prompts 静态子集，并清理陈旧文件。 */
+export function generatePromptAssets(
+  options: GeneratePromptAssetsOptions,
+): FileIndex {
+  const sourceDir =
+    options.sourceDir ?? path.join(options.rootDir, PROMPT_SOURCE_RELATIVE);
+  const outputDir =
+    options.outputDir ?? path.join(options.rootDir, PROMPT_OUTPUT_RELATIVE);
 
   const yamlFiles = fs
-    .readdirSync(DATA_DIR)
+    .readdirSync(sourceDir)
     .filter((f) => f.endsWith(".yaml"))
-    .sort()
+    .sort();
 
-  if (yamlFiles.length === 0) {
-    console.warn(`警告: 在 ${DATA_DIR} 中未找到 YAML 文件`)
-    return
-  }
-
-  console.log(`发现 ${yamlFiles.length} 个 YAML 文件`)
-
-  const filesInfo: FileInfo[] = []
+  const filesInfo: FileInfo[] = [];
+  const outputFiles: Array<{ filename: string; data: FileData }> = [];
 
   for (const filename of yamlFiles) {
-    const fileId = cleanFileId(filename)
-    const title = cleanTitle(filename)
-    console.log(`\n处理: ${filename} (id=${fileId})`)
+    const fileId = cleanFileId(filename);
+    if (!options.nsfwEnabled && isNsfwPromptFileId(fileId)) continue;
 
-    const content = fs.readFileSync(path.join(DATA_DIR, filename), "utf-8")
-    const data = yaml.load(content) as Record<string, unknown>
-
-    // 构建 TOC
-    const toc = buildTocTree(data)
-    console.log(`  TOC 节点数: ${countTocNodes(toc)}`)
-
-    // 收集 entries
-    const entries = collectEntries(data, [], fileId)
-    console.log(`  Entries 数: ${entries.length}`)
-
-    // 写入文件数据
-    const fileData: FileData = { toc, entries }
-    const outFilename = `${fileId}.json`
-    fs.writeFileSync(
-      path.join(OUTPUT_DIR, "files", outFilename),
-      JSON.stringify(fileData),
-      "utf-8"
-    )
-    console.log(`  输出: files/${outFilename}`)
-
+    const content = fs.readFileSync(path.join(sourceDir, filename), "utf-8");
+    const data = yaml.load(content) as Record<string, unknown>;
+    const toc = buildTocTree(data);
+    const entries = collectEntries(data, [], fileId);
+    const outFilename = `${fileId}.json`;
+    outputFiles.push({
+      filename: outFilename,
+      data: { toc, entries },
+    });
     filesInfo.push({
       id: fileId,
-      title,
+      title: cleanTitle(filename),
       filename: outFilename,
       entryCount: entries.length,
-    })
+    });
   }
 
-  // 生成 index.json
-  const index = { files: filesInfo }
-  fs.writeFileSync(path.join(OUTPUT_DIR, "index.json"), JSON.stringify(index), "utf-8")
-  console.log(`\n输出: index.json (${filesInfo.length} 个文件)`)
-
-  // 生成文件大小报告
-  console.log("\n--- 输出文件大小 ---")
-  for (const f of filesInfo) {
-    const fp = path.join(OUTPUT_DIR, "files", f.filename)
-    if (fs.existsSync(fp)) {
-      const size = fs.statSync(fp).size
-      console.log(`  ${f.filename}: ${(size / 1024 / 1024).toFixed(2)} MB (${f.entryCount} entries)`)
+  const index: FileIndex = { files: filesInfo };
+  const outputParent = path.dirname(outputDir);
+  fs.mkdirSync(outputParent, { recursive: true });
+  const stagingDir = fs.mkdtempSync(
+    path.join(outputParent, ".prompts-staging-"),
+  );
+  try {
+    fs.mkdirSync(path.join(stagingDir, "files"), { recursive: true });
+    for (const file of outputFiles) {
+      fs.writeFileSync(
+        path.join(stagingDir, "files", file.filename),
+        JSON.stringify(file.data),
+        "utf-8",
+      );
     }
+    fs.writeFileSync(
+      path.join(stagingDir, "index.json"),
+      JSON.stringify(index),
+      "utf-8",
+    );
+    fs.rmSync(outputDir, { recursive: true, force: true });
+    fs.renameSync(stagingDir, outputDir);
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
   }
+
+  return index;
 }
 
-main().catch((err) => {
-  console.error("构建失败:", err)
-  process.exit(1)
-})
+const entryUrl =
+  process.argv[1] !== undefined
+    ? pathToFileURL(path.resolve(process.argv[1])).href
+    : null;
+if (entryUrl === import.meta.url) {
+  try {
+    const index = generatePromptAssets({
+      rootDir: REPO_ROOT,
+      nsfwEnabled: parseNsfwEnabledValue(
+        process.env.NEXT_PUBLIC_NSFW_ENABLED,
+      ),
+    });
+    console.log(`输出: index.json (${index.files.length} 个文件)`);
+  } catch (error) {
+    console.error("构建失败:", error);
+    process.exitCode = 1;
+  }
+}

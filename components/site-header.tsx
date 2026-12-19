@@ -58,7 +58,7 @@ export function SiteHeader() {
   const t = useTranslations("header");
   const tFavorites = useTranslations("styleFavorites");
   const { user, signOut } = useAuth();
-  const { showNsfw, setShowNsfw } = useUserPreferences();
+  const { showNsfw, setShowNsfw, nsfwEnabled } = useUserPreferences();
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
 
   const handleSignOut = useCallback(async () => {
@@ -154,15 +154,19 @@ export function SiteHeader() {
                     ) : null}
                   </div>
                   <DropdownMenuSeparator />
-                  <DropdownMenuCheckboxItem
-                    checked={showNsfw}
-                    onCheckedChange={(checked) => {
-                      void setShowNsfw(checked === true);
-                    }}
-                  >
-                    {t("showNsfw")}
-                  </DropdownMenuCheckboxItem>
-                  <DropdownMenuSeparator />
+                  {nsfwEnabled ? (
+                    <>
+                      <DropdownMenuCheckboxItem
+                        checked={showNsfw}
+                        onCheckedChange={(checked) => {
+                          void setShowNsfw(checked === true);
+                        }}
+                      >
+                        {t("showNsfw")}
+                      </DropdownMenuCheckboxItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  ) : null}
                   <DropdownMenuItem onClick={() => void handleClearCache()}>
                     {t("clearCache")}
                   </DropdownMenuItem>

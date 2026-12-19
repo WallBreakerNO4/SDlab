@@ -4,7 +4,10 @@ import {
   normalizeEvaluationStatus,
   type EvaluationStatus,
 } from "@/lib/comfyui-types";
+import { isNsfwEnabled } from "@/lib/env/public";
+import { PRIVATE_OBJECT_CACHE_VERSION_QUERY_PARAM } from "@/lib/private-object-constants";
 import { isStyleKey, type StyleKey } from "@/lib/style-favorites";
+import { resolveViewerVariantFromCookieHeader } from "@/lib/viewer-nsfw-cookie";
 
 export const STYLE_COMPARISON_DEFAULT_LIMIT = 40;
 export const STYLE_COMPARISON_MAX_LIMIT = 40;
@@ -137,28 +140,46 @@ function normalizeBlurhashTuples(
   return tuples.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
-function normalizeXColumns(value: unknown): StyleComparisonXColumn[] | null {
+function normalizeXColumns(
+  value: unknown,
+  options: { nsfwEnabled: boolean },
+): StyleComparisonXColumn[] | null {
   if (!Array.isArray(value)) return null;
-  return value.map((raw, index) => {
-    if (!isRecord(raw)) return { x_index: index, type: null, description: null };
+  const columns: StyleComparisonXColumn[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw)) {
+      columns.push({
+        x_index: columns.length,
+        type: null,
+        description: null,
+      });
+      continue;
+    }
+    const type = typeof raw.type === "string" ? raw.type : null;
+    if (!options.nsfwEnabled && type === "nsfw") {
+      continue;
+    }
     const description = isRecord(raw.description)
       ? {
           zh: typeof raw.description.zh === "string" ? raw.description.zh : null,
           en: typeof raw.description.en === "string" ? raw.description.en : null,
         }
       : null;
-    return {
-      x_index: index,
-      type: typeof raw.type === "string" ? raw.type : null,
+    columns.push({
+      x_index: columns.length,
+      type,
       description,
-    };
-  });
+    });
+  }
+  return columns;
 }
 
 export function normalizeStyleComparisonModelsRpcRows(
   value: unknown,
+  options: { nsfwEnabled?: boolean } = {},
 ): StyleComparisonModel[] | null {
   if (!Array.isArray(value)) return null;
+  const nsfwEnabled = options.nsfwEnabled ?? isNsfwEnabled();
   const seen = new Set<string>();
   const models: StyleComparisonModel[] = [];
   for (const raw of value) {
@@ -177,7 +198,7 @@ export function normalizeStyleComparisonModelsRpcRows(
     ) {
       return null;
     }
-    const xColumns = normalizeXColumns(raw.x_columns);
+    const xColumns = normalizeXColumns(raw.x_columns, { nsfwEnabled });
     if (!xColumns || seen.has(raw.run_dir)) return null;
     seen.add(raw.run_dir);
     models.push({
@@ -591,19 +612,23 @@ export function parseStyleComparisonSliceBody(
 export function readViewerVariantFromCookie(
   cookieHeader: string | null,
 ): "auth_sfw" | "auth_nsfw" {
-  const cookieValue = cookieHeader
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("sdslab_show_nsfw="))
-    ?.slice("sdslab_show_nsfw=".length);
-  return cookieValue === "1" ? "auth_nsfw" : "auth_sfw";
+  return resolveViewerVariantFromCookieHeader(cookieHeader);
 }
 
-export function buildPrivateObjectCacheUrl(requestUrl: string): string {
+export function buildPrivateObjectCacheUrl(
+  requestUrl: string,
+  cacheVersion?: string,
+): string {
   const url = new URL(requestUrl);
   const key = url.searchParams.get("key");
   url.search = "";
   if (key) url.searchParams.set("key", key);
+  if (cacheVersion) {
+    url.searchParams.set(
+      PRIVATE_OBJECT_CACHE_VERSION_QUERY_PARAM,
+      cacheVersion,
+    );
+  }
   return url.toString();
 }
 

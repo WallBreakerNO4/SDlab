@@ -5,11 +5,7 @@ import {
 } from "@/lib/run-media-grant";
 import { createSupabaseAuthClient } from "@/lib/supabase-auth";
 import { getPublicEnv } from "@/lib/env/public";
-import {
-  DEFAULT_SHOW_NSFW,
-  parseViewerShowNsfwCookieValue,
-  VIEWER_SHOW_NSFW_COOKIE,
-} from "@/lib/viewer-nsfw-cookie";
+import { resolveViewerVariantFromCookieHeader } from "@/lib/viewer-nsfw-cookie";
 import { unstable_cache } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 
@@ -29,17 +25,7 @@ function jsonError(status: number, message: string): Response {
 }
 
 function readViewerVariant(request: Request): ViewerVariant {
-  const rawCookie = request.headers.get("cookie");
-  const cookieEntry = rawCookie
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${VIEWER_SHOW_NSFW_COOKIE}=`));
-  const cookieValue = cookieEntry?.slice(VIEWER_SHOW_NSFW_COOKIE.length + 1);
-  const showNsfw =
-    cookieValue === undefined
-      ? DEFAULT_SHOW_NSFW
-      : parseViewerShowNsfwCookieValue(cookieValue);
-  return showNsfw ? "auth_nsfw" : "auth_sfw";
+  return resolveViewerVariantFromCookieHeader(request.headers.get("cookie"));
 }
 
 /**

@@ -41,3 +41,11 @@ uv run python main.py --help    # 生图流水线 CLI
 ```
 
 环境变量见 `.env.example`；测试：`pnpm test`、`pnpm test:e2e`、`uv run pytest -q`。
+
+## 构建期 NSFW 开关
+
+默认行为不变；设置 `NEXT_PUBLIC_NSFW_ENABLED=false` 后重新构建即可关闭。`pnpm dev` / `pnpm build`、`pnpm dlx opennextjs-cloudflare build` 以及直接 `next build` / `next dev` 会按开关从 `data/prompt-codex/*.yaml` 一次性生成 `public/data/prompts` 静态子集：该目录在 Git 中忽略，每次生成会清理陈旧文件且不修改源 YAML；OpenNext 在项目构建后复制该子集。`pnpm start` 与直接 `next start` 仅复用构建产物，不会按启动环境重建或扩大静态子集。入口使用官方 `@next/env` 按与 Next.js 相同的规则读取 `.env`、`.env.local`、`.env.development` / `.env.production`（shell 环境变量优先）。
+
+- 全站仅展示 `normal` / `advance`，偏好开关隐藏，用户已有 NSFW 偏好保留但不会被写入或清理。
+- 私有对象代理拒绝旧 `auth_nsfw` grant、NSFW bootstrap/行清单及缺少证明的私有图片；仅对 `auth_sfw` 行清单中明确标记为 `advance` 的图片签发确定性分类证明（绑定 run、release 与同一来源对象的标准变体，无独立过期；访问权限始终由有效 grant 决定），新打开的详情页与对比页仍可显示历史 `advance` 图片。
+- Prompt 法典的 `nsfw.json` 与 `index.json` 中 NSFW 项不会进入生成的 `public/data/prompts` 子集及最终 Next/OpenNext 静态资产。该开关在构建期固定，切换后重新运行构建或开发命令（或移除该变量后重新构建）即可恢复。
