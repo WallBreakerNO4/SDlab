@@ -38,7 +38,23 @@
     "clearCache": "清除图片缓存",
     "cacheCleared": "图片缓存已清除，正在刷新...",
     "logout": "退出登录",
-    "toggleTheme": "切换主题"
+    "toggleTheme": "切换主题",
+    "promptCodex": "Prompt 法典",
+    "openMenu": "打开导航菜单",
+    "closeMenu": "关闭导航菜单",
+    "mobileMenuTitle": "导航菜单",
+    "mobileMenuDescription": "浏览页面与调整站点偏好",
+    "home": "首页",
+    "about": "关于",
+    "privacy": "隐私权政策",
+    "language": "语言",
+    "languageZh": "中文",
+    "languageEn": "English",
+    "theme": "外观主题",
+    "navigationSection": "页面导航",
+    "preferencesSection": "偏好设置",
+    "accountSection": "账户",
+    "close": "关闭"
   },
   "home": {
     "badge": "Stable Diffusion Research",
@@ -47,7 +63,7 @@
     "subtitle": "系统化的 Stable Diffusion 模型画风评估平台。通过可复现的测试与画风组合实验，展示可对比的画风实验。",
     "modelsSection": "模型目录",
     "modelsDescription": "浏览最近收录的模型评测与风格网格",
-    "modelsCount": "{count} Models Found",
+    "modelsCount": "{count} 个模型",
     "errorTitle": "加载失败",
     "errorDescription": "请查看终端日志或 Network 面板定位首页数据链路错误。",
     "emptyTitle": "暂无模型",
@@ -64,7 +80,17 @@
     "github": "使用 GitHub 登录",
     "google": "使用 Google 登录",
     "microsoft": "使用 Microsoft 登录",
-    "redirecting": "正在跳转…"
+    "redirecting": "正在跳转…",
+    "dismissError": "关闭提示",
+    "errors": {
+      "authNotConfigured": "当前环境尚未配置登录功能。",
+      "oauthCancelled": "登录已取消，你可以在准备好后重新尝试。",
+      "oauthCallbackFailed": "登录未完成，请重新尝试。",
+      "oauthStartFailed": "登录启动失败，请稍后重试。",
+      "providerStartFailed": "{provider} 登录启动失败，请稍后重试。",
+      "generic": "登录失败，请稍后重试。",
+      "signOutFailed": "退出登录失败，请稍后重试。"
+    }
   },
   "modelDetail": {
     "breadcrumbHome": "首页",
@@ -142,8 +168,14 @@
     "collapse": "收起",
     "expand": "展开",
     "inProgress": "评测中",
-    "scrollLeft": "Scroll left",
-    "scrollRight": "Scroll right"
+    "scrollLeft": "上一张缩略图",
+    "scrollRight": "下一张缩略图",
+    "previewImageLabel": "预览 {name} 示例图 {index}/{total}",
+    "thumbsIndicator": "{current} / {total}",
+    "thumbsRegionLabel": "{name} 示例缩略图",
+    "closePreview": "关闭预览",
+    "enterDetail": "查看评测详情",
+    "goToThumb": "切换到第 {index} 张示例图"
   },
   "prompts": {
     "title": "Prompt 法典 — SD Style Lab",
