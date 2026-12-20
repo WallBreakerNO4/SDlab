@@ -43,10 +43,16 @@ import {
   LayoutThreeColumnIcon,
 } from "@hugeicons/core-free-icons";
 
+import {
+  ArtistPromptDialog,
+  type ArtistPromptDialogTarget,
+} from "./artist-prompt-dialog";
+import { copyTextToClipboard } from "./clipboard-utils";
 import { SingleColumnArtistCard } from "./single-column-artist-card";
 import { VirtualGridPreviewCell } from "./virtual-grid-preview-cell";
 import {
   VirtualGridRowLabel,
+  resolveLegacyRowLabel,
   type PromptPartKind,
 } from "./virtual-grid-row-label";
 import { VirtualGridCellDialog } from "./virtual-grid-cell-dialog";
@@ -69,6 +75,7 @@ import {
 } from "./use-grid-focus-restore";
 import {
   useVirtualGridLayout,
+  type MatrixImageSize,
   type VirtualGridViewMode,
 } from "./use-virtual-grid-layout";
 import { useVirtualGridRows } from "./use-virtual-grid-rows";
@@ -98,8 +105,10 @@ import {
 } from "@/lib/style-favorites";
 import type {
   BlurhashCell,
+  CachedRow,
   RowCell,
   RunGridIndexData,
+  RunGridYPromptParts,
   SavedScrollAnchor,
   SelectedCellPreview,
 } from "./virtual-grid-types";
@@ -192,6 +201,23 @@ function isUsableFocusFallback(
   return element.getClientRects().length > 0;
 }
 
+/** 收藏 label 快照：优先拼接 trim 后的非空 Mixer 分区，再回退到 Legacy 行标签。 */
+function buildFavoriteLabelSnapshot({
+  artistPrompt,
+  commonPrompt,
+  legacyPrompt,
+}: {
+  artistPrompt?: string | null;
+  commonPrompt?: string | null;
+  legacyPrompt: string;
+}): string {
+  const parts = [artistPrompt, commonPrompt]
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => value.length > 0);
+  if (parts.length > 0) return parts.join(" ");
+  return legacyPrompt.trim();
+}
+
 export function VirtualGrid(props: VirtualGridProps) {
   "use no memo";
 
@@ -242,6 +268,13 @@ function VirtualGridContent({
   const navigateToLineRef = useRef<
     (lineNumber: number, options?: NavigateToLineOptions) => boolean
   >(() => false);
+  const [matrixImageSize, setMatrixImageSize] =
+    useState<MatrixImageSize>("md");
+  const [expandedPromptRows, setExpandedPromptRows] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [fullPromptTarget, setFullPromptTarget] =
+    useState<ArtistPromptDialogTarget | null>(null);
   const { user } = useAuth();
   const { captureFocus, scheduleRestoreFocus, cancelScheduledRestore } =
     useFocusRestore();
@@ -424,6 +457,54 @@ function VirtualGridContent({
     },
     [user, toggleStyleFavorite],
   );
+
+  const handleToggleFavoriteFromDialog = useCallback(() => {
+    const target = fullPromptTarget;
+    if (!target || !target.styleKey) return;
+    const label = buildFavoriteLabelSnapshot({
+      artistPrompt: target.artistPrompt,
+      commonPrompt: target.commonPrompt,
+      legacyPrompt: target.legacyPrompt,
+    });
+    if (!user) {
+      setFullPromptTarget(null);
+      setLoginDialogOpen(true);
+      return;
+    }
+    handleToggleFavorite(target.styleKey, label);
+  }, [fullPromptTarget, handleToggleFavorite, user]);
+
+  const handleOpenFullPrompt = useCallback(
+    ({
+      virtualRowIndex,
+      yIndex,
+      cachedRow,
+      preloadedYLabel,
+      yLabel,
+      promptParts,
+    }: {
+      virtualRowIndex: number;
+      yIndex: number;
+      cachedRow: CachedRow | undefined;
+      preloadedYLabel: string;
+      yLabel: string;
+      promptParts: RunGridYPromptParts | undefined;
+    }) => {
+      setFullPromptTarget({
+        lineNumber: virtualRowIndex + 1,
+        legacyPrompt: resolveLegacyRowLabel({
+          cachedRow,
+          preloadedYLabel,
+          yLabel,
+          loadFailedLabel: t("loadFailed"),
+        }),
+        artistPrompt: promptParts?.artist?.trim() || null,
+        commonPrompt: promptParts?.commonPrompt?.trim() || null,
+        styleKey: styleKeyByYIndex?.get(yIndex) ?? null,
+      });
+    },
+    [styleKeyByYIndex, t],
+  );
   // VirtualGrid 卸载时清理所有缓存的私有图片 objectURL，防止内存泄漏
   useEffect(() => {
     return () => {
@@ -482,6 +563,7 @@ function VirtualGridContent({
   }, [allXColumns, hiddenColumns]);
 
   const hasMixerPromptParts = (grid.y_prompt_parts?.length ?? 0) > 0;
+  const isCompactMatrix = viewMode === "matrix" && isNarrow;
 
   const layout = useVirtualGridLayout({
     scrollElementRef,
@@ -491,6 +573,8 @@ function VirtualGridContent({
     rowCacheVersion,
     viewMode,
     hasMixerPromptParts,
+    isCompactMatrix,
+    matrixImageSize,
     onBeforeViewportWidthCommit: handleBeforeViewportWidthCommit,
     xHeaders: visibleXColumns.map((col) => ({
       key: col.key,
@@ -772,11 +856,15 @@ function VirtualGridContent({
       const rowIndex = rowIndexByYIndex.get(yIndex);
       if (rowIndex === undefined) continue;
       const promptParts = yPromptPartsByIndex.get(yIndex);
-      const currentLabel = promptParts
-        ? [promptParts.artist, promptParts.commonPrompt]
-            .filter(Boolean)
-            .join(" ")
-        : (grid.y_labels?.[rowIndex] ?? "");
+      const promptLabel = promptParts
+        ? buildFavoriteLabelSnapshot({
+            artistPrompt: promptParts.artist,
+            commonPrompt: promptParts.commonPrompt,
+            legacyPrompt: "",
+          })
+        : "";
+      const currentLabel =
+        promptLabel || (grid.y_labels?.[rowIndex] ?? "") || entry.label;
       rows.push({
         styleKey: entry.style_key,
         lineNumber: rowIndex + 1,
@@ -1127,6 +1215,29 @@ function VirtualGridContent({
     },
     [captureScrollAnchorForLayoutChange, setViewMode, viewMode],
   );
+
+  const handleSelectMatrixImageSize = useCallback(
+    (nextSize: MatrixImageSize) => {
+      if (nextSize === matrixImageSize) {
+        return;
+      }
+      captureScrollAnchorForLayoutChange();
+      setMatrixImageSize(nextSize);
+    },
+    [captureScrollAnchorForLayoutChange, matrixImageSize],
+  );
+
+  const handleTogglePromptExpanded = useCallback((yIndex: number) => {
+    setExpandedPromptRows((previous) => {
+      const next = new Set(previous);
+      if (next.has(yIndex)) {
+        next.delete(yIndex);
+      } else {
+        next.add(yIndex);
+      }
+      return next;
+    });
+  }, []);
 
   const openGridToolsForSearch = useCallback(() => {
     if (isNarrow) {
@@ -1481,10 +1592,10 @@ function VirtualGridContent({
 
   const copyRowLabel = useCallback(
     async (value: string) => {
-      try {
-        await navigator.clipboard.writeText(value);
+      const ok = await copyTextToClipboard(value);
+      if (ok) {
         toast.success(t("copiedPrompt"));
-      } catch {
+      } else {
         toast.error(t("copyFailed"));
       }
     },
@@ -1493,12 +1604,12 @@ function VirtualGridContent({
 
   const copyPromptPart = useCallback(
     async (value: string, kind: PromptPartKind) => {
-      try {
-        await navigator.clipboard.writeText(value);
+      const ok = await copyTextToClipboard(value);
+      if (ok) {
         toast.success(
           kind === "artist" ? t("copiedArtist") : t("copiedCommonPrompt"),
         );
-      } catch {
+      } else {
         toast.error(t("copyFailed"));
       }
     },
@@ -2005,6 +2116,7 @@ function VirtualGridContent({
       data-view-mode={viewMode}
       data-width-bucket={widthBucket}
       data-active-x-index={activeXIndex}
+      data-image-size={matrixImageSize}
     >
       <div
         className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden"
@@ -2122,6 +2234,52 @@ function VirtualGridContent({
               </button>
             </div>
           ) : null}
+
+          {viewMode === "matrix" ? (
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 pt-1.5">
+              <div
+                role="group"
+                aria-label={t("imageSizeLabel")}
+                data-testid="run-grid-image-size-controls"
+                className="flex min-w-0 items-center gap-1"
+              >
+                {(["sm", "md", "lg"] as const).map((size) => {
+                  const label =
+                    size === "sm"
+                      ? t("imageSizeSmall")
+                      : size === "md"
+                        ? t("imageSizeMedium")
+                        : t("imageSizeLarge");
+                  const ariaLabel =
+                    size === "sm"
+                      ? t("imageSizeSmallAria")
+                      : size === "md"
+                        ? t("imageSizeMediumAria")
+                        : t("imageSizeLargeAria");
+                  const pressed = matrixImageSize === size;
+                  return (
+                    <button
+                      key={size}
+                      type="button"
+                      data-testid={`run-grid-image-size-${size}`}
+                      aria-pressed={pressed}
+                      aria-label={ariaLabel}
+                      title={ariaLabel}
+                      onClick={() => handleSelectMatrixImageSize(size)}
+                      className={cn(
+                        "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-sm border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+                        pressed
+                          ? TOOLBAR_BUTTON_ACTIVE_CLASS
+                          : TOOLBAR_BUTTON_INACTIVE_CLASS,
+                      )}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <div
@@ -2152,6 +2310,11 @@ function VirtualGridContent({
                     : preloadedYLabel;
                 const styleKey = styleKeyByYIndex?.get(yIndex) ?? null;
                 const isRowHighlighted = highlightedRow?.yIndex === yIndex;
+                const favoriteLabel = buildFavoriteLabelSnapshot({
+                  artistPrompt: promptParts?.artist,
+                  commonPrompt: promptParts?.commonPrompt,
+                  legacyPrompt: yLabel,
+                });
                 return (
                   <div
                     key={virtualRow.key}
@@ -2209,19 +2372,13 @@ function VirtualGridContent({
                             ? {
                                 isFavorite: favoriteKeys.has(styleKey),
                                 onToggle: () =>
-                                  handleToggleFavorite(
-                                    styleKey,
-                                    promptParts
-                                      ? [
-                                          promptParts.artist,
-                                          promptParts.commonPrompt,
-                                        ]
-                                          .filter(Boolean)
-                                          .join(" ")
-                                      : yLabel,
-                                  ),
+                                  handleToggleFavorite(styleKey, favoriteLabel),
                               }
                             : null
+                        }
+                        isPromptExpanded={expandedPromptRows.has(yIndex)}
+                        onTogglePromptExpanded={() =>
+                          handleTogglePromptExpanded(yIndex)
                         }
                       />
                     ) : (
@@ -2241,7 +2398,11 @@ function VirtualGridContent({
                   <div
                     className="bg-background/95 sticky left-0 z-40 flex flex-col gap-1.5 border-r border-border/40 px-3 py-2 backdrop-blur supports-backdrop-filter:bg-background/80"
                     data-testid="run-grid-corner"
-                  />
+                  >
+                    <span className="text-muted-foreground min-w-0 text-[10px] font-semibold">
+                      {t("artistColumnHeader")}
+                    </span>
+                  </div>
                   {visibleXColumns.map((col) => (
                     <div
                       key={col.key}
@@ -2272,6 +2433,11 @@ function VirtualGridContent({
                       : preloadedYLabel;
                   const styleKey = styleKeyByYIndex?.get(yIndex) ?? null;
                   const isRowHighlighted = highlightedRow?.yIndex === yIndex;
+                  const favoriteLabel = buildFavoriteLabelSnapshot({
+                    artistPrompt: promptParts?.artist,
+                    commonPrompt: promptParts?.commonPrompt,
+                    legacyPrompt: yLabel,
+                  });
                   return (
                     <div
                       key={virtualRow.key}
@@ -2316,22 +2482,24 @@ function VirtualGridContent({
                             styleKey
                               ? {
                                   isFavorite: favoriteKeys.has(styleKey),
-                                  // label 快照与搜索摘要保持一致：Mixer 取
-                                  // artist + common 拼接，Legacy 取行标签串
                                   onToggle: () =>
                                     handleToggleFavorite(
                                       styleKey,
-                                      promptParts
-                                        ? [
-                                            promptParts.artist,
-                                            promptParts.commonPrompt,
-                                          ]
-                                            .filter(Boolean)
-                                            .join(" ")
-                                        : yLabel,
+                                      favoriteLabel,
                                     ),
                                 }
                               : null
+                          }
+                          compact={isCompactMatrix}
+                          onViewFullPrompt={() =>
+                            handleOpenFullPrompt({
+                              virtualRowIndex: virtualRow.index,
+                              yIndex,
+                              cachedRow,
+                              preloadedYLabel,
+                              yLabel,
+                              promptParts,
+                            })
                           }
                         />
 
@@ -2394,6 +2562,23 @@ function VirtualGridContent({
           currentUserId={user?.id ?? null}
           grant={viewAccess?.grant ?? null}
           onRefreshViewAccess={onRefreshViewAccess}
+        />
+
+        <ArtistPromptDialog
+          open={fullPromptTarget !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setFullPromptTarget(null);
+            }
+          }}
+          target={fullPromptTarget}
+          isFavorite={Boolean(
+            fullPromptTarget?.styleKey &&
+              favoriteKeys.has(fullPromptTarget.styleKey),
+          )}
+          onToggleFavorite={handleToggleFavoriteFromDialog}
+          onCopyRowLabel={copyRowLabel}
+          onCopyPromptPart={copyPromptPart}
         />
 
         <AuthLoginDialog

@@ -108,7 +108,9 @@
     "collapseDescription": "Collapse model description",
     "descriptionRegionLabel": "Full model description",
     "guide": "Usage guide",
-    "inProgressBanner": "This model is still being evaluated. Full results are coming — you can browse the partial results in the meantime."
+    "inProgressBanner": "This model is still being evaluated. Full results are coming — you can browse the partial results in the meantime.",
+    "statusInProgress": "In progress",
+    "statusComplete": "Complete"
   },
   "virtualGrid": {
     "toolsLabel": "Tools",
@@ -142,7 +144,7 @@
     "copyCommonPrompt": "Copy Common Prompt",
     "copiedArtist": "Artist copied",
     "copiedCommonPrompt": "Common Prompt copied",
-    "copyFailed": "Copy failed",
+    "copyFailed": "Copy failed, please copy manually",
     "rowRangeError": "Row number must be between 1 and {max}",
     "searchShortcut": "Press / to search",
     "searchActiveLabel": "Search active",
@@ -175,7 +177,22 @@
     "jumpQuickEnd": "Last #{line}",
     "targetRowHighlighted": "Located row #{line}",
     "mobileFavoritesLoginHint": "Sign in to view and jump to your favorite artist prompts",
-    "mobileFavoritesLoginAction": "Sign in to view favorites"
+    "mobileFavoritesLoginAction": "Sign in to view favorites",
+    "artistColumnHeader": "Artist",
+    "expandPromptSummary": "Expand full artist prompt",
+    "collapsePromptSummary": "Collapse artist prompt",
+    "expandPromptShort": "Expand",
+    "collapsePromptShort": "Collapse",
+    "viewFullPrompt": "View full artist prompt",
+    "fullPromptTitle": "Row #{line} Full Artist Prompt",
+    "copyPrompt": "Copy artist prompt",
+    "imageSizeLabel": "Image size",
+    "imageSizeSmall": "S",
+    "imageSizeMedium": "M",
+    "imageSizeLarge": "L",
+    "imageSizeSmallAria": "Small image size",
+    "imageSizeMediumAria": "Default image size",
+    "imageSizeLargeAria": "Large image size"
   },
   "cellDialog": {
     "title": "Cell Preview",

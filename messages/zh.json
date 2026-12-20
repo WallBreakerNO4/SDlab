@@ -108,7 +108,9 @@
     "collapseDescription": "收起模型简介",
     "descriptionRegionLabel": "模型简介全文",
     "guide": "使用指南",
-    "inProgressBanner": "该模型仍在评测中，完整结果请耐心等待；可先浏览已生成的部分结果。"
+    "inProgressBanner": "该模型仍在评测中，完整结果请耐心等待；可先浏览已生成的部分结果。",
+    "statusInProgress": "评测中",
+    "statusComplete": "已完结"
   },
   "virtualGrid": {
     "toolsLabel": "工具",
@@ -142,7 +144,7 @@
     "copyCommonPrompt": "复制 Common Prompt",
     "copiedArtist": "已复制 Artist",
     "copiedCommonPrompt": "已复制 Common Prompt",
-    "copyFailed": "复制失败",
+    "copyFailed": "复制失败，请手动复制",
     "rowRangeError": "行号必须在 1 到 {max} 之间",
     "searchShortcut": "按 / 搜索",
     "searchActiveLabel": "搜索进行中",
@@ -175,7 +177,22 @@
     "jumpQuickEnd": "末行 #{line}",
     "targetRowHighlighted": "已定位到第 {line} 行",
     "mobileFavoritesLoginHint": "登录后即可查看并快速跳转到收藏的画师串",
-    "mobileFavoritesLoginAction": "登录查看收藏"
+    "mobileFavoritesLoginAction": "登录查看收藏",
+    "artistColumnHeader": "画师",
+    "expandPromptSummary": "展开完整画师串",
+    "collapsePromptSummary": "收起画师串",
+    "expandPromptShort": "展开",
+    "collapsePromptShort": "收起",
+    "viewFullPrompt": "查看完整画师串",
+    "fullPromptTitle": "行 #{line} 完整画师串",
+    "copyPrompt": "复制画师串",
+    "imageSizeLabel": "图片尺寸",
+    "imageSizeSmall": "小",
+    "imageSizeMedium": "中",
+    "imageSizeLarge": "大",
+    "imageSizeSmallAria": "小图尺寸",
+    "imageSizeMediumAria": "默认图片尺寸",
+    "imageSizeLargeAria": "大图尺寸"
   },
   "cellDialog": {
     "title": "单元格预览",

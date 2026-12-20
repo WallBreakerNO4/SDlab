@@ -23,7 +23,10 @@ import {
 const CELL_MIN_WIDTH = 184;
 const CELL_MAX_WIDTH = 400;
 const LEFT_COLUMN_WIDTH = 220;
+const COMPACT_LEFT_COLUMN_WIDTH = 96;
 const CELL_PADDING_PX = 8;
+// 紧凑矩阵左列固定控件：py-1(8) + 44px 星标 + gap-1(4) + 44px 查看按钮 + 4px 焦点环余量。
+const COMPACT_MATRIX_MIN_ROW_HEIGHT = 104;
 
 // 单列视图常量：卡片最大宽 560 含边框与 p-2，左右各留 8px 外边距（px-2）。
 const SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH = 374;
@@ -38,9 +41,15 @@ const SINGLE_PROMPT_HEIGHT_MIXER = 168;
 // 卡片纵向固定开销：外层 wrapper py-2(16) + 卡片 border(2) + p-2(16) + 2 段 gap-2(16)。
 const SINGLE_CARD_CHROME_HEIGHT = 50;
 
-export { CELL_MIN_WIDTH, CELL_MAX_WIDTH, LEFT_COLUMN_WIDTH };
+export {
+  CELL_MIN_WIDTH,
+  CELL_MAX_WIDTH,
+  LEFT_COLUMN_WIDTH,
+  COMPACT_LEFT_COLUMN_WIDTH,
+};
 
 export type VirtualGridViewMode = "single" | "matrix";
+export type MatrixImageSize = "sm" | "md" | "lg";
 
 type UseVirtualGridLayoutOptions = {
   scrollElementRef: RefObject<HTMLDivElement | null>;
@@ -51,6 +60,8 @@ type UseVirtualGridLayoutOptions = {
   xHeaders?: { key: string; label: string }[];
   viewMode?: VirtualGridViewMode;
   hasMixerPromptParts?: boolean;
+  isCompactMatrix?: boolean;
+  matrixImageSize?: MatrixImageSize;
   onBeforeViewportWidthCommit?: (nextWidth: number) => void;
 };
 
@@ -63,6 +74,8 @@ export function useVirtualGridLayout({
   xHeaders: externalXHeaders,
   viewMode = "matrix",
   hasMixerPromptParts = false,
+  isCompactMatrix = false,
+  matrixImageSize = "md",
   onBeforeViewportWidthCommit,
 }: UseVirtualGridLayoutOptions) {
   "use no memo";
@@ -193,13 +206,17 @@ export function useVirtualGridLayout({
     return 1;
   }, [rowCacheVersion, blurhashMap, rowCacheRef]);
 
-  const cellWidth = useMemo(() => {
+  const leftColumnWidth = isCompactMatrix
+    ? COMPACT_LEFT_COLUMN_WIDTH
+    : LEFT_COLUMN_WIDTH;
+
+  const baseCellWidth = useMemo(() => {
     if (!scrollViewportWidth || scrollViewportWidth <= 0) {
       return CELL_MIN_WIDTH;
     }
 
     const xCount = Math.max(1, xHeaders.length);
-    const available = scrollViewportWidth - LEFT_COLUMN_WIDTH;
+    const available = scrollViewportWidth - leftColumnWidth;
 
     if (available <= 0) {
       return CELL_MIN_WIDTH;
@@ -209,7 +226,17 @@ export function useVirtualGridLayout({
       CELL_MAX_WIDTH,
       Math.max(CELL_MIN_WIDTH, Math.floor(available / xCount)),
     );
-  }, [scrollViewportWidth, xHeaders.length]);
+  }, [scrollViewportWidth, xHeaders.length, leftColumnWidth]);
+
+  const cellWidth = useMemo(() => {
+    if (matrixImageSize === "sm") {
+      return Math.min(280, Math.max(120, Math.round(baseCellWidth * 0.7)));
+    }
+    if (matrixImageSize === "lg") {
+      return Math.min(520, Math.max(240, Math.round(baseCellWidth * 1.3)));
+    }
+    return baseCellWidth;
+  }, [baseCellWidth, matrixImageSize]);
 
   const matrixPreviewHeight = useMemo(() => {
     const innerWidth = Math.max(1, cellWidth - CELL_PADDING_PX * 2);
@@ -217,19 +244,22 @@ export function useVirtualGridLayout({
   }, [cellWidth, preferredAspectRatio]);
 
   const matrixRowHeight = useMemo(() => {
-    return CELL_PADDING_PX * 2 + matrixPreviewHeight;
-  }, [matrixPreviewHeight]);
+    const contentHeight = CELL_PADDING_PX * 2 + matrixPreviewHeight;
+    return isCompactMatrix
+      ? Math.max(contentHeight, COMPACT_MATRIX_MIN_ROW_HEIGHT)
+      : contentHeight;
+  }, [isCompactMatrix, matrixPreviewHeight]);
 
   const gridTemplateColumns = useMemo(
     () =>
       xHeaders.length > 0
-        ? `${LEFT_COLUMN_WIDTH}px repeat(${xHeaders.length}, ${cellWidth}px)`
-        : `${LEFT_COLUMN_WIDTH}px`,
-    [cellWidth, xHeaders.length],
+        ? `${leftColumnWidth}px repeat(${xHeaders.length}, ${cellWidth}px)`
+        : `${leftColumnWidth}px`,
+    [cellWidth, leftColumnWidth, xHeaders.length],
   );
 
   const matrixGridMinWidth =
-    LEFT_COLUMN_WIDTH + xHeaders.length * CELL_MIN_WIDTH;
+    leftColumnWidth + xHeaders.length * cellWidth;
 
   const isSingleView = viewMode === "single";
 
@@ -278,6 +308,7 @@ export function useVirtualGridLayout({
     scrollViewportWidth,
     setScrollViewportWidthImmediate,
     xHeaders,
+    leftColumnWidth,
     cellWidth,
     previewHeight,
     rowHeight,
