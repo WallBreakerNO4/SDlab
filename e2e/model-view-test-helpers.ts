@@ -17,9 +17,36 @@ export function getFirstModelLink(page: Page) {
   return page.locator('main a[href*="/models/"]').first();
 }
 
+type MockXColumn = {
+  type?: string;
+  description: {
+    zh: string;
+    en?: string;
+  };
+};
+
+type MockYPromptParts = {
+  yIndex: number;
+  artist: string | null;
+  commonPrompt: string | null;
+};
+
+type MockImageVariant = "thumb" | "display";
+type MockCellCategory = "normal" | "advance" | "nsfw";
+type MockCellDimensions = { width: number; height: number };
+
+const DEFAULT_CELL_DIMENSIONS: MockCellDimensions = {
+  width: 512,
+  height: 768,
+};
+
 type InstallModelViewMockOptions = {
   runDir?: string;
   rowCount?: number;
+  /** 显式 y_indexes 列表（可非连续）；缺省为 0..rowCount-1。 */
+  yIndexes?: number[];
+  /** 单元格图片尺寸；缺省 512 × 768。 */
+  cellDimensions?: MockCellDimensions;
   thumbDelayMs?: number;
   description?: {
     zh: string;
@@ -32,6 +59,18 @@ type InstallModelViewMockOptions = {
   emptyRowIndexes?: number[];
   /** row manifest 返回 500 的 y_index 列表，用于验证「加载失败」占位。 */
   failedRowIndexes?: number[];
+  /** X 轴场景列；缺省为原有的 2 列 `列 1`/`Column 1`、`列 2`/`Column 2`。 */
+  xColumns?: MockXColumn[];
+  /** 单元格分类；缺省 `normal`，用于验证未登录态非 normal 分类的锁定门控。 */
+  cellCategory?: MockCellCategory;
+  /** Mixer Y 轴 prompt 拆分；缺省不向 bootstrap 写入 yPromptParts/y_prompt_parts。 */
+  yPromptParts?: MockYPromptParts[];
+  /** 自定义媒体响应内容；缺省返回固定 MOCK_IMAGE_BODY。 */
+  buildImageBody?: (params: {
+    xIndex: number;
+    yIndex: number;
+    variant: MockImageVariant;
+  }) => string;
 };
 
 const MOCK_IMAGE_BODY = [
@@ -39,17 +78,32 @@ const MOCK_IMAGE_BODY = [
   ' viewBox="0 0 16 24"><rect width="16" height="24" fill="#7c8799"/></svg>',
 ].join("");
 
+const DEFAULT_X_COLUMNS: MockXColumn[] = Array.from(
+  { length: 2 },
+  (_, index) => ({
+    type: "normal",
+    description: { zh: `列 ${index + 1}`, en: `Column ${index + 1}` },
+  }),
+);
+
+const MEDIA_CELL_URL_PATTERN =
+  /\/media\/(\d+)-(\d+)\/(thumb|display)_webp\.webp(?:\?.*)?$/;
+
 function buildBootstrap(
   runDir: string,
   rowCount: number,
   description: { zh: string; en?: string },
+  xColumns: readonly MockXColumn[],
   emptyRowIndexes: ReadonlySet<number> = new Set(),
+  yPromptParts: readonly MockYPromptParts[] | undefined,
+  yIndexesOverride: readonly number[] | undefined,
+  cellCategory: MockCellCategory,
+  cellDimensions: MockCellDimensions,
 ) {
-  const xColumns = Array.from({ length: 2 }, (_, index) => ({
-    type: "normal",
-    description: { zh: `列 ${index + 1}`, en: `Column ${index + 1}` },
-  }));
-  const yIndexes = Array.from({ length: rowCount }, (_, index) => index);
+  const yIndexes =
+    yIndexesOverride !== undefined
+      ? [...yIndexesOverride]
+      : Array.from({ length: rowCount }, (_, index) => index);
 
   return {
     run: {
@@ -65,7 +119,11 @@ function buildBootstrap(
     },
     xLabels: xColumns.map((column) => column.description.zh),
     yLabels: yIndexes.map((yIndex) => `第 ${yIndex} 行`),
-    x_columns: xColumns,
+    ...(yPromptParts ? { yPromptParts: [...yPromptParts] } : {}),
+    x_columns: xColumns.map((column) => ({
+      ...(column.type !== undefined ? { type: column.type } : {}),
+      description: { ...column.description },
+    })),
     y_indexes: yIndexes,
     y_labels: yIndexes.map((yIndex) => `第 ${yIndex} 行`),
     prompts: [],
@@ -76,9 +134,9 @@ function buildBootstrap(
           x_index: xIndex,
           y_index: yIndex,
           batch_index: 0,
-          category: "normal",
-          width: 512,
-          height: 768,
+          category: cellCategory,
+          width: cellDimensions.width,
+          height: cellDimensions.height,
           blurhash: MOCK_MODEL_VIEW_BLURHASH,
         })),
       ),
@@ -88,12 +146,15 @@ function buildBootstrap(
 function buildRowPayload(
   runDir: string,
   yIndex: number,
+  xColumnCount: number,
   emptyCell = false,
+  cellCategory: MockCellCategory = "normal",
+  cellDimensions: MockCellDimensions = DEFAULT_CELL_DIMENSIONS,
 ) {
   return {
     run_dir: runDir,
     y_index: yIndex,
-    cells: Array.from({ length: 2 }, (_, xIndex) => ({
+    cells: Array.from({ length: xColumnCount }, (_, xIndex) => ({
       x_index: xIndex,
       y_index: yIndex,
       items: emptyCell
@@ -101,9 +162,9 @@ function buildRowPayload(
         : [
             {
               batch_index: 0,
-              category: "normal",
-              width: 512,
-              height: 768,
+              category: cellCategory,
+              width: cellDimensions.width,
+              height: cellDimensions.height,
               blurhash: MOCK_MODEL_VIEW_BLURHASH,
               meta: {
                 seed: String(30_000 + yIndex),
@@ -136,6 +197,8 @@ export async function installModelViewMock(
   {
     runDir = MOCK_MODEL_VIEW_RUN_DIR,
     rowCount = 80,
+    yIndexes,
+    cellDimensions = DEFAULT_CELL_DIMENSIONS,
     thumbDelayMs = 0,
     description = {
       zh: "用于详情页 E2E 的确定性数据。",
@@ -145,11 +208,25 @@ export async function installModelViewMock(
     runStatus,
     emptyRowIndexes = [],
     failedRowIndexes = [],
+    xColumns = DEFAULT_X_COLUMNS,
+    cellCategory = "normal",
+    yPromptParts,
+    buildImageBody,
   }: InstallModelViewMockOptions = {},
 ) {
   const emptyRows = new Set(emptyRowIndexes);
   const failedRows = new Set(failedRowIndexes);
-  const bootstrap = buildBootstrap(runDir, rowCount, description, emptyRows);
+  const bootstrap = buildBootstrap(
+    runDir,
+    rowCount,
+    description,
+    xColumns,
+    emptyRows,
+    yPromptParts,
+    yIndexes,
+    cellCategory,
+    cellDimensions,
+  );
   const releaseBase = `runs/${runDir}/view/v2/${MOCK_MODEL_VIEW_RELEASE_ID}`;
 
   await page.route(
@@ -189,7 +266,10 @@ export async function installModelViewMock(
         json: buildRowPayload(
           runDir,
           resolvedYIndex,
+          xColumns.length,
           emptyRows.has(resolvedYIndex),
+          cellCategory,
+          cellDimensions,
         ),
       });
     },
@@ -198,16 +278,25 @@ export async function installModelViewMock(
   await page.route(
     new RegExp(`/runs/${runDir}/media/.*_webp\\.webp(\\?.*)?$`),
     async (route) => {
-      const isDisplay = DISPLAY_VARIANT_URL_PATTERN.test(route.request().url());
+      const url = route.request().url();
+      const isDisplay = DISPLAY_VARIANT_URL_PATTERN.test(url);
       if (isDisplay && beforeDisplayFulfill) {
         await beforeDisplayFulfill();
       } else if (!isDisplay && thumbDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, thumbDelayMs));
       }
+      const mediaMatch = url.match(MEDIA_CELL_URL_PATTERN);
+      const imageParams = {
+        xIndex: mediaMatch ? Number(mediaMatch[1]) : 0,
+        yIndex: mediaMatch ? Number(mediaMatch[2]) : 0,
+        variant: (mediaMatch ? mediaMatch[3] : isDisplay ? "display" : "thumb") as
+          | "thumb"
+          | "display",
+      };
       await route.fulfill({
         status: 200,
         contentType: "image/svg+xml",
-        body: MOCK_IMAGE_BODY,
+        body: buildImageBody ? buildImageBody(imageParams) : MOCK_IMAGE_BODY,
       });
     },
   );

@@ -18,9 +18,12 @@ export function GridSkeleton() {
   const rowKeys = ["r1", "r2", "r3", "r4", "r5"];
   const cellKeys = ["c1", "c2", "c3", "c4", "c5", "c6"];
   return (
-    <div className="space-y-2">
+    <div className="w-full min-w-0 space-y-2 overflow-hidden">
       {rowKeys.map((rowKey) => (
-        <div key={rowKey} className="grid min-w-240 grid-cols-6 gap-2">
+        <div
+          key={rowKey}
+          className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-6"
+        >
           {cellKeys.map((cellKey) => (
             <Skeleton key={`${rowKey}-${cellKey}`} className="h-32 w-full" />
           ))}

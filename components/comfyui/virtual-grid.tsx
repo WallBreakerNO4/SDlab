@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -15,32 +15,45 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
+import {
+  useModelDetailViewController,
+  type WidthBucketChangeInfo,
+} from "@/app/models/[runDir]/use-model-detail-view";
 import { cn } from "@/lib/utils";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Search01Icon,
   ArrowUp01Icon,
   ArrowDown01Icon,
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
   ArrowMoveUpRightIcon,
   Cancel01Icon,
   Settings02Icon,
   LayoutThreeColumnIcon,
 } from "@hugeicons/core-free-icons";
 
+import { SingleColumnArtistCard } from "./single-column-artist-card";
 import { VirtualGridPreviewCell } from "./virtual-grid-preview-cell";
-import { VirtualGridRowLabel } from "./virtual-grid-row-label";
+import {
+  VirtualGridRowLabel,
+  type PromptPartKind,
+} from "./virtual-grid-row-label";
 import { VirtualGridCellDialog } from "./virtual-grid-cell-dialog";
 import {
   GridFavoritesPanel,
   type GridFavoritesPanelRow,
 } from "./grid-favorites-panel";
-import { useVirtualGridLayout } from "./use-virtual-grid-layout";
+import {
+  useVirtualGridLayout,
+  type VirtualGridViewMode,
+} from "./use-virtual-grid-layout";
 import { useVirtualGridRows } from "./use-virtual-grid-rows";
 import { useVirtualGridScroll } from "./use-virtual-grid-scroll";
 import {
   buildScrollAnchor,
   getPreferredVariantCacheKey,
-  getXLabel,
+  getLocalizedXLabel,
   getNonEmptyString,
   resolveScrollOffsetFromAnchor,
 } from "./virtual-grid-utils";
@@ -88,6 +101,19 @@ type PendingRestoreSession = {
 const DEV_IMAGE_DOM_CAP_NOTE = 300;
 const SCROLL_OFFSET_EPSILON = 1;
 
+// 工具栏展开/收起的目标宽度，对应 toolsPanel 的 w-96 / w-10。
+const TOOLS_WIDTH_OPEN = 384;
+const TOOLS_WIDTH_CLOSED = 40;
+
+const TOOLBAR_TOGGLE_BUTTON_CLASS =
+  "min-h-[44px] min-w-[44px] rounded-sm border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1";
+const TOOLBAR_ICON_BUTTON_CLASS =
+  "inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-sm border border-border/50 bg-background text-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-40";
+const TOOLBAR_BUTTON_ACTIVE_CLASS =
+  "border-primary/50 bg-primary/10 text-foreground";
+const TOOLBAR_BUTTON_INACTIVE_CLASS =
+  "border-border/50 bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground";
+
 export function VirtualGrid(props: VirtualGridProps) {
   "use no memo";
 
@@ -110,8 +136,11 @@ function VirtualGridContent({
   "use no memo";
 
   const t = useTranslations("virtualGrid");
+  const locale = useLocale();
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollElementRef = useRef<HTMLDivElement | null>(null);
   const toolsPanelRef = useRef<HTMLDivElement | null>(null);
+  const scrollAnchorCaptureRef = useRef<() => void>(() => {});
   const loadedThumbKeysRef = useRef(new Set<string>());
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedCell, setSelectedCell] = useState<SelectedCellPreview | null>(
@@ -119,6 +148,52 @@ function VirtualGridContent({
   );
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
   const { user } = useAuth();
+  const setScrollViewportWidthImmediateRef = useRef<(width: number) => void>(
+    () => {},
+  );
+  const handleBeforeWidthBucketChange = useCallback(
+    (info: WidthBucketChangeInfo) => {
+      const nextToolsWidth =
+        info.nextBucket === "narrow"
+          ? 0
+          : info.nextToolsOpen
+            ? TOOLS_WIDTH_OPEN
+            : TOOLS_WIDTH_CLOSED;
+      const scrollElement = scrollElementRef.current;
+      // 与 useVirtualGridLayout 测量的 scrollElement.clientWidth 口径对齐：
+      // 滚动区 border-box 宽扣除纵向滚动条宽度，避免 debounce 到期后二次提交。
+      const scrollbarWidth = scrollElement
+        ? Math.max(0, scrollElement.offsetWidth - scrollElement.clientWidth)
+        : 0;
+      const targetScrollWidth = Math.max(
+        0,
+        Math.round(info.nextContainerWidth) -
+          2 -
+          nextToolsWidth -
+          scrollbarWidth,
+      );
+      if (scrollElement && scrollElement.scrollTop > 0) {
+        scrollAnchorCaptureRef.current();
+      }
+      setScrollViewportWidthImmediateRef.current(targetScrollWidth);
+    },
+    [],
+  );
+  const {
+    widthBucket,
+    isNarrow,
+    viewMode,
+    setViewMode,
+    activeXIndex,
+    setActiveXIndex,
+    stepActiveXIndex,
+    toolsOpen,
+    setToolsOpen,
+  } = useModelDetailViewController({
+    containerRef: gridContainerRef,
+    xCount: grid.x_columns.length,
+    onBeforeWidthBucketChange: handleBeforeWidthBucketChange,
+  });
 
   const {
     favorites: styleFavorites,
@@ -169,20 +244,6 @@ function VirtualGridContent({
     },
     [user, toggleStyleFavorite],
   );
-  const [gridToolsOpen, setGridToolsOpen] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return localStorage.getItem("sd-style-lab:grid-tools-open") === "true";
-  });
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(
-        "sd-style-lab:grid-tools-open",
-        String(gridToolsOpen),
-      );
-    }
-  }, [gridToolsOpen]);
-
   // VirtualGrid 卸载时清理所有缓存的私有图片 objectURL，防止内存泄漏
   useEffect(() => {
     return () => {
@@ -193,6 +254,15 @@ function VirtualGridContent({
   const pendingRestoreRef = useRef<PendingRestoreSession | null>(null);
   const restoreSessionTokenRef = useRef(0);
   const suppressScrollAnchorPersistRef = useRef(false);
+
+  // 兜底跨桶恢复后或滚动条宽度差异导致的晚到宽度提交：在提交新视口宽度前
+  // 按当前旧行高捕获锚点，由随后触发的恢复 effect 重新钉住逻辑行。
+  const handleBeforeViewportWidthCommit = useCallback(() => {
+    const scrollElement = scrollElementRef.current;
+    if (!scrollElement || scrollElement.scrollTop <= 0) return;
+    if (pendingRestoreRef.current !== null) return;
+    scrollAnchorCaptureRef.current();
+  }, []);
 
   const [jumpInputValue, setJumpInputValue] = useState("");
   const jumpInputRef = useRef<HTMLInputElement>(null);
@@ -212,20 +282,26 @@ function VirtualGridContent({
     { runDir, totalColumns: grid.x_columns.length },
   );
 
+  const allXColumns = useMemo(() => {
+    return grid.x_columns.map((col, originalIndex) => {
+      const label =
+        getLocalizedXLabel(col, locale) ||
+        t("columnLabel", { index: originalIndex + 1 });
+      const type = getNonEmptyString(col.type) ?? "x";
+      return {
+        originalIndex,
+        key: `${originalIndex}:${type}`,
+        label,
+        type,
+      };
+    });
+  }, [grid.x_columns, locale, t]);
+
   const visibleXColumns = useMemo(() => {
-    return grid.x_columns
-      .map((col, originalIndex) => {
-        const label = getXLabel(col);
-        const type = getNonEmptyString(col.type) ?? "x";
-        return {
-          originalIndex,
-          key: `${originalIndex}:${type}:${label}`,
-          label,
-          type,
-        };
-      })
-      .filter((col) => !hiddenColumns.has(col.originalIndex));
-  }, [grid.x_columns, hiddenColumns]);
+    return allXColumns.filter((col) => !hiddenColumns.has(col.originalIndex));
+  }, [allXColumns, hiddenColumns]);
+
+  const hasMixerPromptParts = (grid.y_prompt_parts?.length ?? 0) > 0;
 
   const layout = useVirtualGridLayout({
     scrollElementRef,
@@ -233,6 +309,9 @@ function VirtualGridContent({
     blurhashMap,
     rowCacheRef,
     rowCacheVersion,
+    viewMode,
+    hasMixerPromptParts,
+    onBeforeViewportWidthCommit: handleBeforeViewportWidthCommit,
     xHeaders: visibleXColumns.map((col) => ({
       key: col.key,
       label: col.label,
@@ -244,7 +323,12 @@ function VirtualGridContent({
     gridMinWidth,
     scrollViewportWidth,
     setScrollViewportWidthImmediate,
+    previewHeight,
+    singlePromptHeight,
   } = layout;
+  useEffect(() => {
+    setScrollViewportWidthImmediateRef.current = setScrollViewportWidthImmediate;
+  }, [setScrollViewportWidthImmediate]);
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
@@ -425,38 +509,47 @@ function VirtualGridContent({
   const virtualRows = rowVirtualizer.getVirtualItems();
   const isDevEnv = process.env.NODE_ENV !== "production";
 
-  // 工具栏展开/收起的目标宽度，对应 toolsPanel 的 w-96 / w-10。
-  const TOOLS_WIDTH_OPEN = 384;
-  const TOOLS_WIDTH_CLOSED = 40;
+  const captureScrollAnchorForLayoutChange = useCallback(() => {
+    const scrollElement = scrollElementRef.current;
+    if (!scrollElement) {
+      return;
+    }
+    const pendingRestore = pendingRestoreRef.current;
+    const anchor =
+      pendingRestore?.anchor ??
+      buildScrollAnchor(scrollElement.scrollTop, grid.y_indexes, rowHeight);
+    if (anchor) {
+      if (!pendingRestore) {
+        const token = restoreSessionTokenRef.current + 1;
+        restoreSessionTokenRef.current = token;
+        pendingRestoreRef.current = { anchor, token };
+      }
+      suppressScrollAnchorPersistRef.current = true;
+    }
+  }, [grid.y_indexes, rowHeight]);
+
+  useEffect(() => {
+    scrollAnchorCaptureRef.current = captureScrollAnchorForLayoutChange;
+  }, [captureScrollAnchorForLayoutChange]);
 
   const toggleGridTools = useCallback(
     (nextOpen: boolean) => {
-      if (nextOpen === gridToolsOpen) {
+      if (nextOpen === toolsOpen) {
+        return;
+      }
+
+      if (isNarrow) {
+        setToolsOpen(nextOpen);
         return;
       }
 
       const scrollElement = scrollElementRef.current;
       if (scrollElement) {
-        const pendingRestore = pendingRestoreRef.current;
-        const anchor =
-          pendingRestore?.anchor ??
-          buildScrollAnchor(
-            scrollElement.scrollTop,
-            grid.y_indexes,
-            rowHeight,
-          );
-        if (anchor) {
-          if (!pendingRestore) {
-            const token = restoreSessionTokenRef.current + 1;
-            restoreSessionTokenRef.current = token;
-            pendingRestoreRef.current = { anchor, token };
-          }
-          suppressScrollAnchorPersistRef.current = true;
-        }
+        captureScrollAnchorForLayoutChange();
 
         // 预计算目标滚动宽度并在过渡起点立即提交，避免 debounce 到期后
         // 列宽突变引发的闪烁。同步 lastWidthRef 阻断过渡期间二次提交。
-        const currentToolsWidth = gridToolsOpen
+        const currentToolsWidth = toolsOpen
           ? TOOLS_WIDTH_OPEN
           : TOOLS_WIDTH_CLOSED;
         const targetToolsWidth = nextOpen
@@ -466,9 +559,26 @@ function VirtualGridContent({
           scrollElement.clientWidth + currentToolsWidth - targetToolsWidth;
         setScrollViewportWidthImmediate(targetScrollWidth);
       }
-      setGridToolsOpen(nextOpen);
+      setToolsOpen(nextOpen);
     },
-    [grid.y_indexes, rowHeight, gridToolsOpen, setScrollViewportWidthImmediate],
+    [
+      captureScrollAnchorForLayoutChange,
+      isNarrow,
+      setScrollViewportWidthImmediate,
+      setToolsOpen,
+      toolsOpen,
+    ],
+  );
+
+  const handleSelectViewMode = useCallback(
+    (nextMode: VirtualGridViewMode) => {
+      if (nextMode === viewMode) {
+        return;
+      }
+      captureScrollAnchorForLayoutChange();
+      setViewMode(nextMode);
+    },
+    [captureScrollAnchorForLayoutChange, setViewMode, viewMode],
   );
 
   const openGridToolsForSearch = useCallback(() => {
@@ -591,7 +701,14 @@ function VirtualGridContent({
         suppressScrollAnchorPersistRef.current = false;
       }
     };
-  }, [grid.y_indexes, rowHeight, rowVirtualizer, scrollViewportWidth]);
+  }, [
+    grid.y_indexes,
+    rowHeight,
+    rowVirtualizer,
+    scrollViewportWidth,
+    viewMode,
+    widthBucket,
+  ]);
 
   useEffect(() => {
     const yIndexes = grid.y_indexes;
@@ -704,7 +821,7 @@ function VirtualGridContent({
   );
 
   const copyPromptPart = useCallback(
-    async (value: string, kind: "artist" | "common") => {
+    async (value: string, kind: PromptPartKind) => {
       try {
         await navigator.clipboard.writeText(value);
         toast.success(
@@ -717,74 +834,33 @@ function VirtualGridContent({
     [t],
   );
 
-  const toolsPanel = (
-    <div
-      ref={toolsPanelRef}
-      className={cn(
-        "flex flex-col border-l border-border/40 bg-background/95 backdrop-blur-sm transition-all duration-300 ease-in-out overflow-hidden",
-        gridToolsOpen ? "w-96" : "w-10",
-      )}
-    >
-      {!gridToolsOpen ? (
-        <button
-          type="button"
-          onClick={() => toggleGridTools(true)}
-          className="hover:bg-muted/50 group relative flex flex-1 flex-col items-center justify-center gap-1 py-3 transition-colors"
-          title={t("openTools")}
-          aria-label={t("openTools")}
-        >
-          <span
-            aria-hidden="true"
-            className="absolute left-0 top-1/2 h-8 w-0.5 -translate-y-1/2 rounded-full bg-primary/0 transition-colors group-hover:bg-primary/60"
-          />
+  const toolsPanelOpenContent = (
+    <>
+      <div className="flex shrink-0 items-center justify-between border-b border-border/40 px-3 py-2.5">
+        <span className="flex items-center gap-1.5 text-sm font-medium">
           <HugeiconsIcon
             icon={Settings02Icon}
             strokeWidth={2}
-            className="size-4"
+            className="size-3.5 text-muted-foreground"
           />
-          <span
-            className="text-[10px] font-medium leading-tight"
-            style={{ writingMode: "vertical-rl" }}
-          >
-            {t("toolsLabel")}
-          </span>
-          {searchQuery.trim() ? (
-            <span
-              aria-hidden="true"
-              title={t("searchActiveLabel")}
-              className="absolute top-1.5 right-1 flex min-w-4 h-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-semibold leading-none text-white"
-            >
-              {searchMatches.length > 99 ? "99+" : searchMatches.length}
-            </span>
-          ) : null}
-        </button>
-      ) : (
-        <>
-          <div className="flex items-center justify-between border-b border-border/40 px-3 py-2.5">
-            <span className="flex items-center gap-1.5 text-sm font-medium">
-              <HugeiconsIcon
-                icon={Settings02Icon}
-                strokeWidth={2}
-                className="size-3.5 text-muted-foreground"
-              />
-              {t("gridTools")}
-            </span>
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost"
-              onClick={() => toggleGridTools(false)}
-              title={t("collapseTools")}
-              aria-label={t("collapseTools")}
-            >
-              <HugeiconsIcon
-                icon={Cancel01Icon}
-                strokeWidth={2}
-                className="size-3.5"
-              />
-            </Button>
-          </div>
-          <div className="flex flex-1 flex-col gap-0 overflow-y-auto">
+          {t("gridTools")}
+        </span>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          onClick={() => toggleGridTools(false)}
+          title={t("collapseTools")}
+          aria-label={t("collapseTools")}
+        >
+          <HugeiconsIcon
+            icon={Cancel01Icon}
+            strokeWidth={2}
+            className="size-3.5"
+          />
+        </Button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-0 overflow-y-auto">
             {/* 搜索画师串 */}
             <Collapsible defaultOpen>
               <CollapsibleTrigger className="hover:bg-muted/40 flex w-full items-center justify-between border-b border-border/40 px-3 py-2 text-left text-xs font-medium transition-colors">
@@ -1008,10 +1084,10 @@ function VirtualGridContent({
                     </Button>
                   </div>
                   <div className="flex max-h-48 flex-col gap-1 overflow-auto">
-                    {grid.x_columns.map((col, originalIndex) => {
-                      const label =
-                        getXLabel(col) ||
-                        t("columnLabel", { index: originalIndex + 1 });
+                    {allXColumns.map((col) => {
+                      const originalIndex = col.originalIndex;
+                      const colType =
+                        grid.x_columns[originalIndex]?.type ?? null;
                       const isHidden = hiddenColumns.has(originalIndex);
                       return (
                         <label
@@ -1023,11 +1099,11 @@ function VirtualGridContent({
                             onCheckedChange={() => toggleColumn(originalIndex)}
                           />
                           <span className="min-w-0 flex-1 truncate text-xs">
-                            {label}
+                            {col.label}
                           </span>
-                          {col.type ? (
+                          {colType ? (
                             <span className="shrink-0 text-[10px] text-muted-foreground/60">
-                              {col.type}
+                              {colType}
                             </span>
                           ) : null}
                         </label>
@@ -1037,56 +1113,212 @@ function VirtualGridContent({
                 </div>
               </CollapsibleContent>
             </Collapsible>
-          </div>
-        </>
+      </div>
+    </>
+  );
+
+  const toolsPanel = (
+    <div
+      ref={toolsPanelRef}
+      className={cn(
+        "flex flex-col border-l border-border/40 bg-background/95 backdrop-blur-sm transition-all duration-300 ease-in-out overflow-hidden",
+        toolsOpen ? "w-96" : "w-10",
+      )}
+    >
+      {!toolsOpen ? (
+        <button
+          type="button"
+          onClick={() => toggleGridTools(true)}
+          className="hover:bg-muted/50 group relative flex flex-1 flex-col items-center justify-center gap-1 py-3 transition-colors"
+          title={t("openTools")}
+          aria-label={t("openTools")}
+        >
+          <span
+            aria-hidden="true"
+            className="absolute left-0 top-1/2 h-8 w-0.5 -translate-y-1/2 rounded-full bg-primary/0 transition-colors group-hover:bg-primary/60"
+          />
+          <HugeiconsIcon
+            icon={Settings02Icon}
+            strokeWidth={2}
+            className="size-4"
+          />
+          <span
+            className="text-[10px] font-medium leading-tight"
+            style={{ writingMode: "vertical-rl" }}
+          >
+            {t("toolsLabel")}
+          </span>
+          {searchQuery.trim() ? (
+            <span
+              aria-hidden="true"
+              title={t("searchActiveLabel")}
+              className="absolute top-1.5 right-1 flex min-w-4 h-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-semibold leading-none text-white"
+            >
+              {searchMatches.length > 99 ? "99+" : searchMatches.length}
+            </span>
+          ) : null}
+        </button>
+      ) : (
+        toolsPanelOpenContent
       )}
     </div>
   );
 
+  const activeXColumn = allXColumns[activeXIndex] ?? null;
+  const activeXLabel =
+    activeXColumn?.label ?? t("columnLabel", { index: activeXIndex + 1 });
+
   return (
     <div
-      className="flex h-full min-h-0 flex-row overflow-hidden border border-border/40 rounded-sm"
+      ref={gridContainerRef}
+      className="relative flex h-full min-h-0 min-w-0 max-w-full flex-row overflow-hidden rounded-sm border border-border/40"
       data-testid="run-grid"
       data-row-count={grid.y_indexes.length}
       data-row-height={rowHeight}
+      data-view-mode={viewMode}
+      data-width-bucket={widthBucket}
+      data-active-x-index={activeXIndex}
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden">
         {isDevEnv ? (
           <div
-            className="text-muted-foreground border-b bg-muted/30 px-3 py-1 text-[10px]"
+            className="text-muted-foreground min-w-0 border-b bg-muted/30 px-3 py-1 text-[10px] break-words"
             data-testid="run-grid-dev-debug"
           >
             {`dev: rendered rows ${virtualRows.length}, img cap target < ${DEV_IMAGE_DOM_CAP_NOTE}`}
           </div>
         ) : null}
 
-        <div
-          ref={scrollElementRef}
-          className="relative min-h-0 flex-1 overflow-auto"
-          data-testid="run-grid-scroll"
-        >
-          <div className="relative" style={{ minWidth: gridMinWidth }}>
-            <div className="bg-background/95 sticky top-0 z-30 border-b backdrop-blur supports-backdrop-filter:bg-background/80">
-              <div className="grid" style={{ gridTemplateColumns }}>
-                <div
-                  className="bg-background/95 sticky left-0 z-40 flex flex-col gap-1.5 border-r border-border/40 px-3 py-2 backdrop-blur supports-backdrop-filter:bg-background/80"
-                  data-testid="run-grid-corner"
+        <div className="min-w-0 max-w-full shrink-0 border-b border-border/50 bg-background/95 px-2 py-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-2">
+            <div
+              role="group"
+              aria-label={t("viewModeLabel")}
+              className="flex min-w-0 items-center gap-1"
+            >
+              <button
+                type="button"
+                data-testid="run-grid-view-single"
+                aria-pressed={viewMode === "single"}
+                onClick={() => handleSelectViewMode("single")}
+                className={cn(
+                  TOOLBAR_TOGGLE_BUTTON_CLASS,
+                  viewMode === "single"
+                    ? TOOLBAR_BUTTON_ACTIVE_CLASS
+                    : TOOLBAR_BUTTON_INACTIVE_CLASS,
+                )}
+              >
+                {t("singleColumnView")}
+              </button>
+              <button
+                type="button"
+                data-testid="run-grid-view-matrix"
+                aria-pressed={viewMode === "matrix"}
+                onClick={() => handleSelectViewMode("matrix")}
+                className={cn(
+                  TOOLBAR_TOGGLE_BUTTON_CLASS,
+                  viewMode === "matrix"
+                    ? TOOLBAR_BUTTON_ACTIVE_CLASS
+                    : TOOLBAR_BUTTON_INACTIVE_CLASS,
+                )}
+              >
+                {t("matrixView")}
+              </button>
+            </div>
+            {isNarrow && !toolsOpen ? (
+              <button
+                type="button"
+                data-testid="run-grid-narrow-tools"
+                aria-label={t("openTools")}
+                title={t("openTools")}
+                onClick={() => toggleGridTools(true)}
+                className={TOOLBAR_ICON_BUTTON_CLASS}
+              >
+                <HugeiconsIcon
+                  icon={Settings02Icon}
+                  strokeWidth={2}
+                  className="size-4"
+                  aria-hidden="true"
                 />
-                {visibleXColumns.map((col) => (
-                  <div
+              </button>
+            ) : null}
+          </div>
+
+          {viewMode === "single" && allXColumns.length > 0 ? (
+            <div className="flex min-w-0 max-w-full items-center gap-1.5 pt-1.5">
+              <button
+                type="button"
+                data-testid="run-grid-scene-prev"
+                aria-label={t("prevScene")}
+                title={t("prevScene")}
+                disabled={activeXIndex <= 0}
+                onClick={() => stepActiveXIndex(-1)}
+                className={TOOLBAR_ICON_BUTTON_CLASS}
+              >
+                <HugeiconsIcon
+                  icon={ArrowLeft01Icon}
+                  strokeWidth={2}
+                  className="size-4"
+                  aria-hidden="true"
+                />
+              </button>
+              <div
+                role="group"
+                aria-label={t("sceneSelectorLabel")}
+                className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
+              >
+                {allXColumns.map((col) => (
+                  <button
                     key={col.key}
-                    className="border-r border-border/40 bg-muted/10 px-3 py-2 flex items-start"
+                    type="button"
+                    data-testid="run-grid-scene-option"
+                    data-x-index={col.originalIndex}
+                    aria-pressed={col.originalIndex === activeXIndex}
+                    onClick={() => setActiveXIndex(col.originalIndex)}
+                    className={cn(
+                      "min-h-[44px] min-w-[44px] shrink-0 whitespace-nowrap rounded-sm border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+                      col.originalIndex === activeXIndex
+                        ? TOOLBAR_BUTTON_ACTIVE_CLASS
+                        : TOOLBAR_BUTTON_INACTIVE_CLASS,
+                    )}
                   >
-                    <p className="text-muted-foreground text-[10px] font-medium leading-relaxed tracking-wide wrap-break-word max-w-full">
-                      {col.label}
-                    </p>
-                  </div>
+                    {col.label}
+                  </button>
                 ))}
               </div>
+              <button
+                type="button"
+                data-testid="run-grid-scene-next"
+                aria-label={t("nextScene")}
+                title={t("nextScene")}
+                disabled={activeXIndex >= allXColumns.length - 1}
+                onClick={() => stepActiveXIndex(1)}
+                className={TOOLBAR_ICON_BUTTON_CLASS}
+              >
+                <HugeiconsIcon
+                  icon={ArrowRight01Icon}
+                  strokeWidth={2}
+                  className="size-4"
+                  aria-hidden="true"
+                />
+              </button>
             </div>
+          ) : null}
+        </div>
 
+        <div
+          ref={scrollElementRef}
+          className={cn(
+            "relative min-h-0 min-w-0 max-w-full flex-1",
+            viewMode === "single"
+              ? "overflow-x-hidden overflow-y-auto"
+              : "overflow-auto",
+          )}
+          data-testid="run-grid-scroll"
+        >
+          {viewMode === "single" ? (
             <div
-              className="relative"
+              className="relative w-full min-w-0"
               style={{ height: rowVirtualizer.getTotalSize() }}
             >
               {virtualRows.map((virtualRow) => {
@@ -1103,7 +1335,7 @@ function VirtualGridContent({
                 return (
                   <div
                     key={virtualRow.key}
-                    className="absolute left-0 top-0 w-full border-b border-border/40"
+                    className="absolute left-0 top-0 w-full min-w-0 max-w-full"
                     data-testid="run-grid-row"
                     data-row-index={yIndex}
                     style={{
@@ -1111,16 +1343,28 @@ function VirtualGridContent({
                       transform: `translateY(${virtualRow.start}px)`,
                     }}
                   >
-                    <div
-                      className="grid h-full"
-                      style={{ gridTemplateColumns }}
-                    >
-                      <VirtualGridRowLabel
-                        cachedRow={cachedRow}
-                        preloadedYLabel={preloadedYLabel}
-                        promptParts={promptParts}
-                        yLabel={yLabel}
+                    {activeXColumn ? (
+                      <SingleColumnArtistCard
                         virtualRowIndex={virtualRow.index}
+                        activeXIndex={activeXIndex}
+                        activeXLabel={activeXLabel}
+                        yIndex={yIndex}
+                        yLabel={yLabel}
+                        preloadedYLabel={preloadedYLabel}
+                        cachedRow={cachedRow}
+                        promptParts={promptParts}
+                        previewHeight={previewHeight}
+                        promptHeight={singlePromptHeight}
+                        blurhashMap={blurhashMap}
+                        isAuthenticated={!!user}
+                        currentUserId={user?.id ?? null}
+                        grant={viewAccess?.grant ?? null}
+                        isInProgress={evaluationStatus === "in_progress"}
+                        onRefreshViewAccess={onRefreshViewAccess}
+                        onRequireLogin={() => setLoginDialogOpen(true)}
+                        onOpenCellDialog={openCellDialog}
+                        onThumbLoad={markThumbAsLoaded}
+                        globallyLoadedKeys={loadedThumbKeysRef.current}
                         onCopyRowLabel={copyRowLabel}
                         onCopyPromptPart={copyPromptPart}
                         highlightTerm={searchQuery.trim() || undefined}
@@ -1128,8 +1372,6 @@ function VirtualGridContent({
                           styleKey
                             ? {
                                 isFavorite: favoriteKeys.has(styleKey),
-                                // label 快照与搜索摘要保持一致：Mixer 取
-                                // artist + common 拼接，Legacy 取行标签串
                                 onToggle: () =>
                                   handleToggleFavorite(
                                     styleKey,
@@ -1146,42 +1388,136 @@ function VirtualGridContent({
                             : null
                         }
                       />
-
-                      {visibleXColumns.map((col) => {
-                        const xLabel = col.label;
-                        const xKey = col.key;
-                        const xIndex = col.originalIndex;
-                        const rowEntry = rowCacheRef.current.get(yIndex);
-
-                        return (
-                          <VirtualGridPreviewCell
-                            key={`${xKey}-${yIndex}`}
-                            xKey={xKey}
-                            xIndex={xIndex}
-                            xLabel={xLabel}
-                            yIndex={yIndex}
-                            yLabel={yLabel}
-                            rowEntry={rowEntry}
-                            blurhashMap={blurhashMap}
-                            previewHeight={layout.previewHeight}
-                            isAuthenticated={!!user}
-                            currentUserId={user?.id ?? null}
-                            grant={viewAccess?.grant ?? null}
-                            isInProgress={evaluationStatus === "in_progress"}
-                            onRefreshViewAccess={onRefreshViewAccess}
-                            onRequireLogin={() => setLoginDialogOpen(true)}
-                            onOpenCellDialog={openCellDialog}
-                            onThumbLoad={markThumbAsLoaded}
-                            globallyLoadedKeys={loadedThumbKeysRef.current}
-                          />
-                        );
-                      })}
-                    </div>
+                    ) : (
+                      <div
+                        className="h-full w-full min-w-0 max-w-full"
+                        data-testid="run-grid-single-empty"
+                      />
+                    )}
                   </div>
                 );
               })}
             </div>
-          </div>
+          ) : (
+            <div className="relative" style={{ minWidth: gridMinWidth }}>
+              <div className="bg-background/95 sticky top-0 z-30 border-b backdrop-blur supports-backdrop-filter:bg-background/80">
+                <div className="grid" style={{ gridTemplateColumns }}>
+                  <div
+                    className="bg-background/95 sticky left-0 z-40 flex flex-col gap-1.5 border-r border-border/40 px-3 py-2 backdrop-blur supports-backdrop-filter:bg-background/80"
+                    data-testid="run-grid-corner"
+                  />
+                  {visibleXColumns.map((col) => (
+                    <div
+                      key={col.key}
+                      className="border-r border-border/40 bg-muted/10 px-3 py-2 flex items-start"
+                    >
+                      <p className="text-muted-foreground text-[10px] font-medium leading-relaxed tracking-wide wrap-break-word max-w-full">
+                        {col.label}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="relative"
+                style={{ height: rowVirtualizer.getTotalSize() }}
+              >
+                {virtualRows.map((virtualRow) => {
+                  const yIndex =
+                    grid.y_indexes[virtualRow.index] ?? virtualRow.index;
+                  const cachedRow = rowCacheRef.current.get(yIndex);
+                  const preloadedYLabel =
+                    grid.y_labels?.[virtualRow.index] ?? "";
+                  const promptParts = yPromptPartsByIndex.get(yIndex);
+                  const yLabel =
+                    cachedRow && cachedRow.status === "ready"
+                      ? (cachedRow.yValue ?? preloadedYLabel)
+                      : preloadedYLabel;
+                  const styleKey = styleKeyByYIndex?.get(yIndex) ?? null;
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      className="absolute left-0 top-0 w-full border-b border-border/40"
+                      data-testid="run-grid-row"
+                      data-row-index={yIndex}
+                      style={{
+                        height: virtualRow.size,
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
+                    >
+                      <div
+                        className="grid h-full"
+                        style={{ gridTemplateColumns }}
+                      >
+                        <VirtualGridRowLabel
+                          cachedRow={cachedRow}
+                          preloadedYLabel={preloadedYLabel}
+                          promptParts={promptParts}
+                          yLabel={yLabel}
+                          virtualRowIndex={virtualRow.index}
+                          onCopyRowLabel={copyRowLabel}
+                          onCopyPromptPart={copyPromptPart}
+                          highlightTerm={searchQuery.trim() || undefined}
+                          favoriteStar={
+                            styleKey
+                              ? {
+                                  isFavorite: favoriteKeys.has(styleKey),
+                                  // label 快照与搜索摘要保持一致：Mixer 取
+                                  // artist + common 拼接，Legacy 取行标签串
+                                  onToggle: () =>
+                                    handleToggleFavorite(
+                                      styleKey,
+                                      promptParts
+                                        ? [
+                                            promptParts.artist,
+                                            promptParts.commonPrompt,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" ")
+                                        : yLabel,
+                                    ),
+                                }
+                              : null
+                          }
+                        />
+
+                        {visibleXColumns.map((col) => {
+                          const xLabel = col.label;
+                          const xKey = col.key;
+                          const xIndex = col.originalIndex;
+                          const rowEntry = rowCacheRef.current.get(yIndex);
+
+                          return (
+                            <VirtualGridPreviewCell
+                              key={`${xKey}-${yIndex}`}
+                              xKey={xKey}
+                              xIndex={xIndex}
+                              xLabel={xLabel}
+                              yIndex={yIndex}
+                              yLabel={yLabel}
+                              rowEntry={rowEntry}
+                              blurhashMap={blurhashMap}
+                              previewHeight={previewHeight}
+                              isAuthenticated={!!user}
+                              currentUserId={user?.id ?? null}
+                              grant={viewAccess?.grant ?? null}
+                              isInProgress={evaluationStatus === "in_progress"}
+                              onRefreshViewAccess={onRefreshViewAccess}
+                              onRequireLogin={() => setLoginDialogOpen(true)}
+                              onOpenCellDialog={openCellDialog}
+                              onThumbLoad={markThumbAsLoaded}
+                              globallyLoadedKeys={loadedThumbKeysRef.current}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         <VirtualGridCellDialog
@@ -1198,7 +1534,12 @@ function VirtualGridContent({
           onOpenChange={setLoginDialogOpen}
         />
       </div>
-      {toolsPanel}
+      {!isNarrow ? toolsPanel : null}
+      {isNarrow && toolsOpen ? (
+        <div className="absolute inset-y-0 right-0 z-40 flex h-full w-[min(24rem,100%)] max-w-full flex-col overflow-hidden border-l border-border/40 bg-background shadow-lg">
+          {toolsPanelOpenContent}
+        </div>
+      ) : null}
     </div>
   );
 }

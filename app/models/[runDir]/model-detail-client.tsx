@@ -83,7 +83,7 @@ export function ModelDetailClientPage({
   }, [gridData]);
 
   return (
-    <main className="mx-auto flex h-full w-full max-w-none flex-col gap-2 overflow-hidden p-2">
+    <main className="mx-auto flex h-full w-full min-w-0 max-w-full flex-col gap-2 overflow-hidden p-2">
       <JsonLdBreadcrumbList
         items={[
           { name: t("breadcrumbHome"), url: `${SITE_ORIGIN}/${locale}` },
@@ -93,8 +93,8 @@ export function ModelDetailClientPage({
           },
         ]}
       />
-      <Breadcrumb>
-        <BreadcrumbList>
+      <Breadcrumb className="min-w-0 max-w-full">
+        <BreadcrumbList className="min-w-0 max-w-full">
           <BreadcrumbItem>
             <BreadcrumbLink asChild>
               <Link href="/">{t("breadcrumbHome")}</Link>
@@ -149,11 +149,11 @@ export function ModelDetailClientPage({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col">
         {isGridLoading ? <GridSkeleton /> : null}
 
         {isGridReady ? (
-          <div className="min-h-0 flex-1">
+          <div className="min-h-0 min-w-0 max-w-full flex-1">
             <VirtualGrid
               key={`${runDir}:${currentView?.release_id ?? "no-release"}:${showNsfw ? "nsfw" : "sfw"}:${viewAccess?.viewer_variant ?? "public"}`}
               runDir={runDir}

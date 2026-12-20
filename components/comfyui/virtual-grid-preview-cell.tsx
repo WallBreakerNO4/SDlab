@@ -1,7 +1,9 @@
 import { useTranslations } from "next-intl";
 
+import { cn } from "@/lib/utils";
 import { GridImage } from "./grid-image";
 import { pickBestVariants } from "./virtual-grid-utils";
+import type { VirtualGridViewMode } from "./use-virtual-grid-layout";
 import type { RunViewAccess } from "@/app/models/[runDir]/model-detail-types";
 import type {
   BlurhashCell,
@@ -36,6 +38,7 @@ type VirtualGridPreviewCellProps = {
   onThumbLoad: (cacheKey: string) => void;
   /** Global set of already-loaded image cache keys, persisted across re-renders. */
   globallyLoadedKeys?: Set<string>;
+  variant?: VirtualGridViewMode;
 };
 
 export function VirtualGridPreviewCell({
@@ -56,8 +59,10 @@ export function VirtualGridPreviewCell({
   onOpenCellDialog,
   onThumbLoad,
   globallyLoadedKeys,
+  variant = "matrix",
 }: VirtualGridPreviewCellProps) {
   const t = useTranslations("virtualGrid");
+  const isSingle = variant === "single";
   const rowCell =
     rowEntry && rowEntry.status === "ready"
       ? (rowEntry.cellsByX.get(xIndex) ?? null)
@@ -94,7 +99,7 @@ export function VirtualGridPreviewCell({
 
   const previewNode = showImage ? (
     <div
-      className="w-full rounded border border-border/40 overflow-hidden relative"
+      className="w-full min-w-0 max-w-full rounded border border-border/40 overflow-hidden relative"
       style={{ height: previewHeight }}
     >
       <div className="w-full h-full transition-transform duration-500 ease-out group-hover/cell:scale-[1.03]">
@@ -120,7 +125,7 @@ export function VirtualGridPreviewCell({
     </div>
   ) : (
     <div
-      className="bg-muted/40 text-muted-foreground flex items-center justify-center rounded border border-border/40 border-dashed text-[10px] font-medium"
+      className="bg-muted/40 text-muted-foreground flex w-full min-w-0 max-w-full items-center justify-center rounded border border-border/40 border-dashed text-[10px] font-medium"
       data-testid="run-grid-placeholder"
       style={{ height: previewHeight }}
     >
@@ -131,13 +136,21 @@ export function VirtualGridPreviewCell({
   return (
     <div
       key={`${xKey}-${yIndex}`}
-      className="flex h-full flex-col border-r border-border/40 p-2 transition-colors hover:bg-muted/20 group/cell"
+      className={cn(
+        "flex flex-col transition-colors group/cell",
+        isSingle
+          ? "w-full min-w-0"
+          : "h-full border-r border-border/40 p-2 hover:bg-muted/20",
+      )}
     >
       {canOpenDialog && !isLocked ? (
         <button
           type="button"
           aria-label="打开单元格预览"
-          className="focus-visible:ring-ring rounded text-left focus-visible:outline-none focus-visible:ring-2"
+          className={cn(
+            "focus-visible:ring-ring rounded text-left focus-visible:outline-none focus-visible:ring-2",
+            isSingle && "block w-full min-w-0",
+          )}
           onClick={() => {
             if (!rowCell) return;
             onOpenCellDialog(
