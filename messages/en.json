@@ -146,7 +146,13 @@
     "rowRangeError": "Row number must be between 1 and {max}",
     "searchShortcut": "Press / to search",
     "searchActiveLabel": "Search active",
-    "hiddenColumnsLabel": "Hidden columns"
+    "hiddenColumnsLabel": "Hidden columns",
+    "viewModeLabel": "View mode",
+    "singleColumnView": "Single",
+    "matrixView": "Matrix",
+    "sceneSelectorLabel": "Scene",
+    "prevScene": "Previous scene",
+    "nextScene": "Next scene"
   },
   "cellDialog": {
     "title": "Cell Preview",

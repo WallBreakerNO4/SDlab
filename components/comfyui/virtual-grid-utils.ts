@@ -206,6 +206,23 @@ export function getXLabel(column: RunGridXColumn | null | undefined): string {
   return zh ?? "";
 }
 
+export function getLocalizedXLabel(
+  column: RunGridXColumn | null | undefined,
+  locale: string,
+): string {
+  const raw = column?.description;
+  const preferEnglish = locale.toLowerCase().startsWith("en");
+  const primary = preferEnglish ? raw?.en : raw?.zh;
+  const secondary = preferEnglish ? raw?.zh : raw?.en;
+  const primaryLabel =
+    typeof primary === "string" ? getNonEmptyString(primary) : null;
+  if (primaryLabel) return primaryLabel;
+  const secondaryLabel =
+    typeof secondary === "string" ? getNonEmptyString(secondary) : null;
+  if (secondaryLabel) return secondaryLabel;
+  return getNonEmptyString(column?.type) ?? "";
+}
+
 export function pickBestVariants(
   primary: VariantSources | null,
   fallback: VariantSources | null,

@@ -31,17 +31,21 @@ export function ModelDetailHeader({
   const workflow = detailData.run.workflow;
 
   return (
-    <div className="animate-fade-in-up flex flex-col gap-3 py-2 px-1">
-      <div className="flex items-end justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-semibold tracking-tight">{modelName}</h1>
-          <div className="text-muted-foreground flex items-center gap-1.5 bg-muted/30 px-2 py-0.5 rounded-md border border-border/40">
+    <div className="animate-fade-in-up flex min-w-0 max-w-full flex-col gap-3 py-2 px-1">
+      <div className="flex min-w-0 flex-wrap items-end justify-between gap-4">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">
+            {modelName}
+          </h1>
+          <div className="text-muted-foreground flex min-w-0 max-w-full items-center gap-1.5 rounded-md border border-border/40 bg-muted/30 px-2 py-0.5">
             <HugeiconsIcon
               icon={FileIcon}
-              className="size-3.5"
+              className="size-3.5 shrink-0"
               strokeWidth={2}
             />
-            <span className="font-mono text-xs">{detailData.run.run_dir}</span>
+            <span className="min-w-0 font-mono text-xs break-all">
+              {detailData.run.run_dir}
+            </span>
           </div>
         </div>
 
