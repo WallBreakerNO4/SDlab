@@ -11,6 +11,7 @@ import {
 import type { Virtualizer } from "@tanstack/react-virtual";
 
 import {
+  buildModelDetailUrl,
   buildScrollAnchor,
   loadSavedScrollAnchor,
   parseLineNumberFromHash,
@@ -26,6 +27,7 @@ type UseVirtualGridScrollOptions = {
   runDir: string;
   scrollViewportWidth: number | null;
   suppressPersistRef?: RefObject<boolean>;
+  onHashLineNavigate?: (lineNumber: number, isInitial: boolean) => void;
 };
 
 export function useVirtualGridScroll({
@@ -36,8 +38,14 @@ export function useVirtualGridScroll({
   runDir,
   scrollViewportWidth,
   suppressPersistRef,
+  onHashLineNavigate,
 }: UseVirtualGridScrollOptions) {
   const didRestoreScrollRef = useRef(false);
+  const onHashLineNavigateRef = useRef(onHashLineNavigate);
+
+  useEffect(() => {
+    onHashLineNavigateRef.current = onHashLineNavigate;
+  }, [onHashLineNavigate]);
 
   const scrollToLineNumber = useCallback(
     (lineNumber: number): boolean => {
@@ -56,10 +64,16 @@ export function useVirtualGridScroll({
   );
 
   const scrollToHashLine = useCallback(
-    (rawHash: string): boolean => {
+    (rawHash: string, isInitial: boolean): boolean => {
       const lineNumber = parseLineNumberFromHash(rawHash, gridYIndexes.length);
       if (lineNumber === null) {
         return false;
+      }
+
+      const onHashNavigate = onHashLineNavigateRef.current;
+      if (onHashNavigate) {
+        onHashNavigate(lineNumber, isInitial);
+        return true;
       }
 
       return scrollToLineNumber(lineNumber);
@@ -72,8 +86,27 @@ export function useVirtualGridScroll({
       return;
     }
 
-    const nextHash = encodeURIComponent(String(lineNumber));
-    const nextUrl = `${window.location.pathname}${window.location.search}#${nextHash}`;
+    const nextUrl = buildModelDetailUrl(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash,
+      { lineNumber },
+    );
+
+    window.history.replaceState(null, "", nextUrl);
+  }, []);
+
+  const syncUrlSceneIndex = useCallback((sceneIndex: number) => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const nextUrl = buildModelDetailUrl(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash,
+      { sceneIndex },
+    );
 
     window.history.replaceState(null, "", nextUrl);
   }, []);
@@ -105,7 +138,7 @@ export function useVirtualGridScroll({
     }
 
     didRestoreScrollRef.current = true;
-    if (scrollToHashLine(window.location.hash)) {
+    if (scrollToHashLine(window.location.hash, true)) {
       return;
     }
 
@@ -135,7 +168,7 @@ export function useVirtualGridScroll({
 
   useEffect(() => {
     const handleHashChange = () => {
-      scrollToHashLine(window.location.hash);
+      scrollToHashLine(window.location.hash, false);
     };
 
     window.addEventListener("hashchange", handleHashChange);
@@ -184,5 +217,5 @@ export function useVirtualGridScroll({
     persistCurrentScrollAnchor();
   }, [persistCurrentScrollAnchor]);
 
-  return { scrollToLineNumber, syncUrlHashWithLineNumber };
+  return { scrollToLineNumber, syncUrlHashWithLineNumber, syncUrlSceneIndex };
 }

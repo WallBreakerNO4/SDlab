@@ -32,6 +32,18 @@ function clampNumber(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+export function clampRowOffsetRatio(value: unknown): number {
+  const ratio = getFiniteNumber(value);
+  if (ratio === null) return 0;
+  return clampNumber(ratio, 0, MAX_ROW_OFFSET_RATIO);
+}
+
+export function normalizeScrollLeft(value: unknown): number | null {
+  const scrollLeft = getFiniteNumber(value);
+  if (scrollLeft === null || scrollLeft < 0) return null;
+  return scrollLeft;
+}
+
 export function parseLineNumberFromHash(
   rawHash: string,
   maxLineNumber: number,
@@ -91,7 +103,7 @@ function parseSavedScrollAnchor(raw: string | null): SavedScrollAnchor | null {
     return {
       version: SCROLL_ANCHOR_STORAGE_VERSION,
       yIndex,
-      rowOffsetRatio: clampNumber(rowOffsetRatio, 0, MAX_ROW_OFFSET_RATIO),
+      rowOffsetRatio: clampRowOffsetRatio(rowOffsetRatio),
     };
   } catch {
     return null;
@@ -156,10 +168,8 @@ export function buildScrollAnchor(
     return null;
   }
 
-  const rowOffsetRatio = clampNumber(
+  const rowOffsetRatio = clampRowOffsetRatio(
     (scrollOffset - listIndex * rowHeight) / rowHeight,
-    0,
-    MAX_ROW_OFFSET_RATIO,
   );
 
   return {
@@ -416,4 +426,135 @@ export function parseDialogImagePayload(raw: unknown): VariantSources | null {
   }
 
   return parseVariantSources(raw.image);
+}
+
+export function parseSceneIndexFromSearch(
+  rawSearch: string,
+  xColumns: ReadonlyArray<RunGridXColumn>,
+): number | null {
+  if (xColumns.length === 0) return null;
+
+  const params = new URLSearchParams(rawSearch);
+  const scene = params.get("scene");
+  const x = params.get("x");
+  const rawValue = (scene ?? "").trim() || (x ?? "").trim();
+  if (rawValue.length === 0) return null;
+
+  if (/^\d+$/.test(rawValue)) {
+    const index = Number(rawValue);
+    if (
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      index >= xColumns.length
+    ) {
+      return null;
+    }
+    return index;
+  }
+
+  const colonIndex = rawValue.indexOf(":");
+  if (colonIndex > 0) {
+    const indexPart = rawValue.slice(0, colonIndex).trim();
+    const typePart = rawValue.slice(colonIndex + 1).trim();
+    if (/^\d+$/.test(indexPart) && typePart.length > 0) {
+      const index = Number(indexPart);
+      if (
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        index >= xColumns.length
+      ) {
+        return null;
+      }
+      const columnType = getNonEmptyString(xColumns[index]?.type);
+      if (
+        columnType !== null &&
+        columnType.toLowerCase() === typePart.toLowerCase()
+      ) {
+        return index;
+      }
+      return null;
+    }
+  }
+
+  const normalizedValue = rawValue.toLowerCase();
+  const typeMatches: number[] = [];
+  for (let i = 0; i < xColumns.length; i += 1) {
+    const columnType = getNonEmptyString(xColumns[i]?.type);
+    if (columnType !== null && columnType.toLowerCase() === normalizedValue) {
+      typeMatches.push(i);
+    }
+  }
+  if (typeMatches.length === 1) {
+    return typeMatches[0];
+  }
+
+  for (let i = 0; i < xColumns.length; i += 1) {
+    const description = xColumns[i]?.description;
+    if (!description) continue;
+    for (const candidate of [description.zh, description.en]) {
+      if (typeof candidate !== "string") continue;
+      if (candidate.trim().toLowerCase() === normalizedValue) {
+        return i;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function buildModelDetailUrl(
+  currentPathname: string,
+  currentSearch: string,
+  currentHash: string,
+  updates: {
+    lineNumber?: number | null;
+    sceneIndex?: number | null;
+  },
+): string {
+  let searchPart = currentSearch;
+
+  if (
+    typeof updates.sceneIndex === "number" &&
+    Number.isSafeInteger(updates.sceneIndex) &&
+    updates.sceneIndex >= 0
+  ) {
+    const params = new URLSearchParams(currentSearch);
+    params.set("scene", String(updates.sceneIndex));
+    params.delete("x");
+    const query = params.toString();
+    searchPart = query.length > 0 ? `?${query}` : "";
+  }
+
+  let hashPart = currentHash;
+  if (
+    typeof updates.lineNumber === "number" &&
+    Number.isSafeInteger(updates.lineNumber) &&
+    updates.lineNumber >= 1
+  ) {
+    hashPart = `#${encodeURIComponent(String(updates.lineNumber))}`;
+  }
+
+  return `${currentPathname}${searchPart}${hashPart}`;
+}
+
+export function resolveListIndexFromLineNumber(
+  lineNumber: number,
+  rowCount: number,
+): number | null {
+  if (
+    !Number.isSafeInteger(lineNumber) ||
+    lineNumber < 1 ||
+    lineNumber > rowCount
+  ) {
+    return null;
+  }
+  return lineNumber - 1;
+}
+
+export function resolveLineNumberFromYIndex(
+  yIndex: number,
+  yIndexes: readonly number[],
+): number | null {
+  const listIndex = yIndexes.indexOf(yIndex);
+  return listIndex < 0 ? null : listIndex + 1;
 }

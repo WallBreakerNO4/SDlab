@@ -10,6 +10,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 import type { StyleKey } from "@/lib/style-favorites";
 
 /**
@@ -29,7 +30,12 @@ type GridFavoritesPanelProps = {
   rows: GridFavoritesPanelRow[];
   onRequireLogin: () => void;
   onJumpToLine: (lineNumber: number) => void;
+  touchFriendly?: boolean;
+  alwaysExpanded?: boolean;
 };
+
+const TOUCH_FOCUS_CLASS =
+  "min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
 /**
  * 工具栏收藏面板（模型详情页网格）。
@@ -42,25 +48,32 @@ export function GridFavoritesPanel({
   rows,
   onRequireLogin,
   onJumpToLine,
+  touchFriendly = false,
+  alwaysExpanded = false,
 }: GridFavoritesPanelProps) {
   const t = useTranslations("styleFavorites");
   const [open, setOpen] = useState(true);
+  const expanded = isAuthenticated && (alwaysExpanded || open);
 
   return (
     <Collapsible
-      open={isAuthenticated ? open : false}
+      open={expanded}
       onOpenChange={(nextOpen) => {
         // 未登录：不展开面板，点击入口弹登录框
         if (!isAuthenticated) {
           onRequireLogin();
           return;
         }
+        if (alwaysExpanded) return;
         setOpen(nextOpen);
       }}
       data-testid="run-grid-favorites-panel"
     >
       <CollapsibleTrigger
-        className="hover:bg-muted/40 flex w-full items-center justify-between border-b border-border/40 px-3 py-2 text-left text-xs font-medium transition-colors"
+        className={cn(
+          "hover:bg-muted/40 flex w-full items-center justify-between border-b border-border/40 px-3 py-2 text-left text-xs font-medium transition-colors",
+          touchFriendly && TOUCH_FOCUS_CLASS,
+        )}
         data-testid="run-grid-favorites-trigger"
       >
         <span className="flex items-center gap-1.5">
@@ -93,12 +106,20 @@ export function GridFavoritesPanel({
             {t("panelEmpty")}
           </p>
         ) : (
-          <ul className="max-h-48 overflow-y-auto py-1">
+          <ul
+            className={cn(
+              "overflow-y-auto py-1",
+              touchFriendly ? "max-h-72" : "max-h-48",
+            )}
+          >
             {rows.map((row) => (
               <li key={row.styleKey}>
                 <button
                   type="button"
-                  className="hover:bg-muted/40 flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors"
+                  className={cn(
+                    "hover:bg-muted/40 flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors",
+                    touchFriendly && TOUCH_FOCUS_CLASS,
+                  )}
                   onClick={() => onJumpToLine(row.lineNumber)}
                   title={row.label}
                   data-testid="run-grid-favorites-item"
