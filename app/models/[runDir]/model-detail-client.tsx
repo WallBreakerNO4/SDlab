@@ -136,6 +136,7 @@ export function ModelDetailClientPage({
           guideHref={guideHref}
           user={user}
           onRequireLogin={() => setLoginDialogOpen(true)}
+          evaluationStatus={evaluationStatus}
         />
       ) : null}
 
@@ -143,7 +144,7 @@ export function ModelDetailClientPage({
         <div
           role="status"
           data-testid="model-in-progress-banner"
-          className="border-primary/25 bg-primary/5 text-foreground/80 rounded-sm border px-3 py-2 text-xs leading-relaxed"
+          className="border-primary/25 bg-primary/5 text-foreground/80 rounded-sm border px-2.5 py-1.5 text-xs leading-relaxed sm:px-3 sm:py-2"
         >
           {t("inProgressBanner")}
         </div>

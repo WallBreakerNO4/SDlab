@@ -88,14 +88,30 @@ export function VirtualGridPreviewCell({
   const hasBlurhash = !!effectiveBlurhash;
   const showImage = !!thumbVariants || hasBlurhash;
 
-  const placeholderLabel =
+  const placeholderState =
     rowEntry && rowEntry.status === "error"
-      ? t("loadFailed")
+      ? "error"
       : rowEntry
         ? isInProgress
-          ? t("pending")
-          : t("missing")
-        : t("loading");
+          ? "pending"
+          : "missing"
+        : "loading";
+  const placeholderLabel =
+    placeholderState === "error"
+      ? t("loadFailed")
+      : placeholderState === "pending"
+        ? t("pending")
+        : placeholderState === "missing"
+          ? t("missing")
+          : t("loading");
+  const placeholderStateClass =
+    placeholderState === "error"
+      ? "border-solid border-destructive/40 bg-destructive/10 text-destructive"
+      : placeholderState === "pending"
+        ? "border-dashed border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+        : placeholderState === "missing"
+          ? "border-solid border-border/60 bg-muted/50 text-muted-foreground"
+          : "border-dashed border-border/40 bg-muted/30 text-muted-foreground/80";
 
   const previewNode = showImage ? (
     <div
@@ -125,8 +141,12 @@ export function VirtualGridPreviewCell({
     </div>
   ) : (
     <div
-      className="bg-muted/40 text-muted-foreground flex w-full min-w-0 max-w-full items-center justify-center rounded border border-border/40 border-dashed text-[10px] font-medium"
+      className={cn(
+        "flex w-full min-w-0 max-w-full items-center justify-center rounded border text-[10px] font-medium",
+        placeholderStateClass,
+      )}
       data-testid="run-grid-placeholder"
+      data-placeholder-state={placeholderState}
       style={{ height: previewHeight }}
     >
       {placeholderLabel}
