@@ -1591,16 +1591,19 @@ test.describe("task 23: model detail single-column view", () => {
     expect(openedScrollClientWidth).toBe(initialScrollClientWidth);
     await assertNoPageHorizontalOverflow(page);
 
+    await page.getByRole("button", { name: "收起工具面板" }).click();
+    await expect(searchInput).toBeHidden();
+    await expect(page.getByTestId("run-grid-narrow-tools")).toBeVisible();
+
+    await page.getByTestId("run-grid-narrow-tools").click();
+    await expect(searchInput).toBeVisible();
     await page.getByPlaceholder("行号").fill("5");
     await page.getByRole("button", { name: "跳转", exact: true }).click();
+    await expect(searchInput).toBeHidden();
     await expect
       .poll(() => page.evaluate(() => window.location.hash))
       .toBe("#5");
     await waitForVisibleRowIncluding(page, 4);
-
-    await page.getByRole("button", { name: "收起工具面板" }).click();
-    await expect(searchInput).toBeHidden();
-    await expect(page.getByTestId("run-grid-narrow-tools")).toBeVisible();
 
     await page.getByTestId("run-grid-narrow-tools").click();
     await expect(searchInput).toBeVisible();

@@ -8,6 +8,8 @@ import {
   useState,
   type RefObject,
 } from "react";
+import type { SavedScrollAnchor } from "@/components/comfyui/virtual-grid-types";
+import type { FocusOriginHandle } from "@/components/comfyui/use-grid-focus-restore";
 
 export const MODEL_DETAIL_VIEW_PREFS_STORAGE_KEY =
   "sd-style-lab:model-detail-view:v1";
@@ -141,6 +143,55 @@ export type ModelDetailViewController = {
   stepActiveXIndex: (delta: -1 | 1) => void;
   toolsOpen: boolean;
   setToolsOpen: (nextOpen: boolean) => void;
+};
+
+export type ModelDetailNavigationSource =
+  | "hash"
+  | "jump"
+  | "search"
+  | "favorite"
+  | "viewer";
+
+export type ModelDetailBrowseSnapshot = {
+  anchor: SavedScrollAnchor | null;
+  yIndex: number | null;
+  lineNumber: number | null;
+  activeXIndex: number;
+  viewMode: ModelDetailViewMode;
+  scrollLeft: number;
+};
+
+export type ModelDetailNavigationHandle = {
+  captureSnapshot: () => ModelDetailBrowseSnapshot;
+  restoreSnapshot: (
+    snapshot: ModelDetailBrowseSnapshot,
+    options?: {
+      highlight?: boolean;
+      syncUrl?: boolean;
+      focusHandle?: FocusOriginHandle | null;
+    },
+  ) => void;
+  navigateToLine: (
+    lineNumber: number,
+    options?: {
+      sceneIndex?: number | null;
+      source?: ModelDetailNavigationSource;
+      highlight?: boolean;
+      syncUrl?: boolean;
+      closeMobileDrawer?: boolean;
+      rowOffsetRatio?: number;
+      scrollLeft?: number | null;
+    },
+  ) => boolean;
+  setSceneIndex: (
+    sceneIndex: number,
+    options?: { syncUrl?: boolean },
+  ) => void;
+  captureFocus: (explicitTrigger?: HTMLElement | null) => FocusOriginHandle;
+  restoreFocus: (
+    handle: FocusOriginHandle | null,
+    fallback?: HTMLElement | null,
+  ) => void;
 };
 
 export function useModelDetailViewController({
