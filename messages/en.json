@@ -38,7 +38,23 @@
     "clearCache": "Clear Image Cache",
     "cacheCleared": "Image cache cleared, refreshing...",
     "logout": "Log Out",
-    "toggleTheme": "Toggle Theme"
+    "toggleTheme": "Toggle Theme",
+    "promptCodex": "Prompt Codex",
+    "openMenu": "Open navigation menu",
+    "closeMenu": "Close navigation menu",
+    "mobileMenuTitle": "Navigation",
+    "mobileMenuDescription": "Browse pages and adjust site preferences",
+    "home": "Home",
+    "about": "About",
+    "privacy": "Privacy Policy",
+    "language": "Language",
+    "languageZh": "中文",
+    "languageEn": "English",
+    "theme": "Theme",
+    "navigationSection": "Pages",
+    "preferencesSection": "Preferences",
+    "accountSection": "Account",
+    "close": "Close"
   },
   "home": {
     "badge": "Stable Diffusion Research",
@@ -64,7 +80,17 @@
     "github": "Continue with GitHub",
     "google": "Continue with Google",
     "microsoft": "Continue with Microsoft",
-    "redirecting": "Redirecting…"
+    "redirecting": "Redirecting…",
+    "dismissError": "Dismiss error",
+    "errors": {
+      "authNotConfigured": "Authentication is not configured in this environment.",
+      "oauthCancelled": "Sign-in was cancelled. You can try again when ready.",
+      "oauthCallbackFailed": "Sign-in did not complete. Please try again.",
+      "oauthStartFailed": "Failed to start sign-in. Please try again later.",
+      "providerStartFailed": "Failed to start {provider} sign-in. Please try again later.",
+      "generic": "Sign-in failed. Please try again later.",
+      "signOutFailed": "Failed to sign out. Please try again later."
+    }
   },
   "modelDetail": {
     "breadcrumbHome": "Home",
@@ -142,8 +168,14 @@
     "collapse": "Collapse",
     "expand": "Expand",
     "inProgress": "In progress",
-    "scrollLeft": "Scroll left",
-    "scrollRight": "Scroll right"
+    "scrollLeft": "Previous thumbnail",
+    "scrollRight": "Next thumbnail",
+    "previewImageLabel": "Preview {name} sample image {index} of {total}",
+    "thumbsIndicator": "{current} / {total}",
+    "thumbsRegionLabel": "{name} sample thumbnails",
+    "closePreview": "Close preview",
+    "enterDetail": "View evaluation",
+    "goToThumb": "Go to sample image {index}"
   },
   "prompts": {
     "title": "Prompt Codex — SD Style Lab",

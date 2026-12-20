@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, JetBrains_Mono } from "next/font/google";
 import { cookies } from "next/headers";
 import Script from "next/script";
@@ -60,6 +60,12 @@ export const metadata: Metadata = {
     apple: "/favicon/apple-touch-icon.png",
   },
   manifest: "/favicon/site.webmanifest",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export function generateStaticParams() {
@@ -159,7 +165,15 @@ export default async function LocaleLayout({
                   <div className="min-h-0 flex-1">{children}</div>
                   <SiteFooter />
                 </div>
-                <Toaster position="bottom-left" />
+                <Toaster
+                  position="bottom-left"
+                  offset={{
+                    bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+                  }}
+                  mobileOffset={{
+                    bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+                  }}
+                />
               </UserPreferencesProvider>
             </AuthProvider>
           </ThemeProvider>

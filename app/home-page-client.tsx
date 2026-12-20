@@ -21,27 +21,38 @@ type HomePageClientProps = {
   hasError?: boolean;
 };
 
+type PreviewState = {
+  images: string[];
+  index: number;
+  modelName: string;
+  triggerEl: HTMLElement | null;
+};
+
+const EMPTY_IMAGES: string[] = [];
+
 export default function HomePageClient({
   models,
   hasError = false,
 }: HomePageClientProps) {
   const t = useTranslations("home");
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
   const isEmpty = models.length === 0;
 
   return (
-    <main className="relative h-full w-full flex flex-col items-center selection:bg-primary/20 selection:text-primary overflow-y-auto">
-      {/* Decorative Grid Background - refined opacity */}
-      <div className="pointer-events-none absolute inset-0 flex justify-center z-[-1]">
-        <div className="w-full h-full bg-[linear-gradient(to_right,var(--color-border)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-border)_1px,transparent_1px)] bg-size-[32px_32px] opacity-20 mask-[radial-gradient(ellipse_70%_60%_at_50%_0%,#000_60%,transparent_100%)]"></div>
+    <main className="relative h-full w-full flex flex-col items-center selection:bg-primary/20 selection:text-primary overflow-y-auto overflow-x-hidden">
+      <div className="pointer-events-none absolute inset-0 overflow-hidden z-[-1]">
+        {/* Decorative Grid Background - refined opacity */}
+        <div className="absolute inset-0 flex justify-center">
+          <div className="w-full h-full bg-[linear-gradient(to_right,var(--color-border)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-border)_1px,transparent_1px)] bg-size-[32px_32px] opacity-20 mask-[radial-gradient(ellipse_70%_60%_at_50%_0%,#000_60%,transparent_100%)]"></div>
+        </div>
+
+        {/* Decorative Glow */}
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[min(50rem,100%)] h-100 opacity-10 dark:opacity-20 mix-blend-screen blur-[100px] rounded-full bg-primary/30"></div>
       </div>
 
-      {/* Decorative Glow */}
-      <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-200 h-100 opacity-10 dark:opacity-20 mix-blend-screen blur-[100px] rounded-full bg-primary/30 z-[-1]"></div>
-
-      <div className="w-full max-w-7xl px-4 md:px-8 py-24 md:py-32 flex flex-col gap-32">
+      <div className="w-full max-w-7xl px-4 md:px-8 pt-8 pb-[calc(3rem+env(safe-area-inset-bottom))] md:py-16 lg:py-24 flex flex-col gap-10 md:gap-16 lg:gap-24">
         {/* Hero Section */}
-        <section className="animate-fade-in-up flex flex-col items-start gap-8 max-w-3xl">
+        <section className="animate-fade-in-up flex flex-col items-start gap-4 md:gap-8 max-w-3xl">
           <div className="flex flex-col space-y-6">
             <div className="flex items-center">
               <Badge
@@ -53,7 +64,7 @@ export default function HomePageClient({
               </Badge>
             </div>
 
-            <h1 className="text-5xl md:text-7xl font-black tracking-tight leading-[1.05] text-foreground">
+            <h1 className="text-3xl sm:text-5xl md:text-7xl font-black tracking-tight leading-[1.05] text-foreground">
               {t("title")}
               <span className="block mt-1 bg-linear-to-br from-primary to-primary/40 bg-clip-text text-transparent">
                 {t("titleAccent")}
@@ -61,7 +72,7 @@ export default function HomePageClient({
             </h1>
           </div>
 
-          <p className="text-lg md:text-xl text-muted-foreground leading-relaxed max-w-2xl font-light">
+          <p className="text-sm sm:text-base md:text-xl text-muted-foreground leading-relaxed max-w-2xl font-light">
             {t("subtitle")}
           </p>
         </section>
@@ -108,7 +119,14 @@ export default function HomePageClient({
                   key={modelSummary.run_dir}
                   index={index}
                   modelSummary={modelSummary}
-                  onPreviewImage={setPreviewImage}
+                  onPreviewImage={(images, imageIndex, triggerEl, modelName) =>
+                    setPreview({
+                      images,
+                      index: imageIndex,
+                      modelName,
+                      triggerEl,
+                    })
+                  }
                 />
               ))}
             </MasonryGrid>
@@ -117,8 +135,18 @@ export default function HomePageClient({
       </div>
 
       <PreviewDialog
-        imageUrl={previewImage}
-        onOpenChange={(open) => !open && setPreviewImage(null)}
+        images={preview?.images ?? EMPTY_IMAGES}
+        index={preview?.index ?? 0}
+        modelName={preview?.modelName}
+        triggerEl={preview?.triggerEl ?? null}
+        onIndexChange={(nextIndex) =>
+          setPreview((prev) => (prev ? { ...prev, index: nextIndex } : prev))
+        }
+        onOpenChange={(open) => {
+          if (!open) {
+            setPreview(null);
+          }
+        }}
       />
     </main>
   );
