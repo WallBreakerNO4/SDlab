@@ -31,9 +31,9 @@ import {
 import { ComparisonInProgressNote } from "./comparison-in-progress-note";
 import {
   buildVisibleComparisonXColumns,
-  getComparisonBlurhash,
-  getComparisonPlaceholderBlurhash,
   getSceneColumnDescription,
+  resolvePlaceholderBlurhash,
+  resolveSlideBlurhash,
   wrapSlideIndex,
   type ComparisonBlurhashLookup,
 } from "./comparison-matrix-utils";
@@ -45,57 +45,6 @@ import {
   type FavoritesMobileBrowseMode,
   type FavoritesMobileModeItem,
 } from "./mobile-browse-types";
-
-type BlurhashLookupInput = ComparisonBlurhashLookup | ReadonlyMap<string, string>;
-
-function isComparisonBlurhashLookup(
-  value: BlurhashLookupInput,
-): value is ComparisonBlurhashLookup {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "byImage" in value &&
-    "firstByPlacement" in value &&
-    "firstByX" in value
-  );
-}
-
-function resolveSlideBlurhash(
-  lookup: BlurhashLookupInput,
-  runDir: string,
-  yIndex: number,
-  xIndex: number,
-  batchIndex: number,
-  rowBlurhash: string | null,
-): string | null {
-  if (isComparisonBlurhashLookup(lookup)) {
-    return getComparisonBlurhash(
-      lookup,
-      runDir,
-      yIndex,
-      xIndex,
-      batchIndex,
-      rowBlurhash,
-    );
-  }
-  return (
-    rowBlurhash ??
-    lookup.get(`${runDir}|${yIndex}|${xIndex}|${batchIndex}`) ??
-    lookup.get(`${runDir}:${yIndex}:${xIndex}:${batchIndex}`) ??
-    null
-  );
-}
-
-function resolvePlaceholderBlurhash(
-  lookup: BlurhashLookupInput,
-  runDir: string,
-  yIndex: number,
-): string | null {
-  if (isComparisonBlurhashLookup(lookup)) {
-    return getComparisonPlaceholderBlurhash(lookup, runDir, yIndex);
-  }
-  return lookup.get(`${runDir}|${yIndex}`) ?? lookup.get(`${runDir}:${yIndex}`) ?? null;
-}
 
 export function MobileSingleModelFavorites({
   locale,
@@ -137,7 +86,7 @@ export function MobileSingleModelFavorites({
   rows: ReadonlyMap<string, ComparisonRowState>;
   rowVariantKey: string;
   coveredCellKeys?: ReadonlySet<string>;
-  blurhashLookup: BlurhashLookupInput;
+  blurhashLookup: ComparisonBlurhashLookup;
   slideIndexes: Readonly<Record<string, number>>;
   onShiftSlide: (
     favoriteKey: string,

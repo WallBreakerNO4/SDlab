@@ -1,6 +1,7 @@
 import type {
   CachedRow,
   ImageVariantSource,
+  PromptParts,
   RowCell,
   RowItem,
   RowMeta,
@@ -22,6 +23,24 @@ export function getNonEmptyString(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+export function normalizePromptPart(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function normalizePromptParts(
+  promptParts: PromptParts | null | undefined,
+): PromptParts | null {
+  if (!promptParts) return null;
+  const artist = normalizePromptPart(promptParts.artist);
+  const commonPrompt = normalizePromptPart(promptParts.commonPrompt);
+  if (!artist && !commonPrompt) return null;
+  return { artist, commonPrompt };
 }
 
 function getFiniteNumber(value: unknown): number | null {

@@ -52,10 +52,13 @@ export type RunPrompt = {
   positive_prompt: string;
 };
 
-export type RunGridYPromptParts = {
-  yIndex: number;
+export type PromptParts = {
   artist: string | null;
   commonPrompt: string | null;
+};
+
+export type RunGridYPromptParts = PromptParts & {
+  yIndex: number;
 };
 
 export type BlurhashCell = {

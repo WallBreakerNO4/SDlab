@@ -92,6 +92,7 @@ import {
   getPreferredVariantCacheKey,
   getLocalizedXLabel,
   getNonEmptyString,
+  normalizePromptPart,
   normalizeScrollLeft,
   parseLineNumberFromHash,
   parseSceneIndexFromSearch,
@@ -601,8 +602,8 @@ function VirtualGridContent({
           yLabel,
           loadFailedLabel: t("loadFailed"),
         }),
-        artistPrompt: promptParts?.artist?.trim() || null,
-        commonPrompt: promptParts?.commonPrompt?.trim() || null,
+        artistPrompt: normalizePromptPart(promptParts?.artist),
+        commonPrompt: normalizePromptPart(promptParts?.commonPrompt),
         styleKey: styleKeyByYIndex?.get(yIndex) ?? null,
       });
     },
@@ -2131,13 +2132,8 @@ function VirtualGridContent({
           `[data-testid="run-grid-preview-open-btn"][data-x-index="${entryCell.xIndex}"]`,
         );
         if (exactButton) return exactButton;
-        return (
-          rowElement.querySelector<HTMLButtonElement>(
-            '[data-testid="run-grid-preview-open-btn"]',
-          ) ??
-          rowElement.querySelector<HTMLButtonElement>(
-            'button[aria-label="打开单元格预览"]',
-          )
+        return rowElement.querySelector<HTMLButtonElement>(
+          '[data-testid="run-grid-preview-open-btn"]',
         );
       };
 
@@ -3043,6 +3039,11 @@ function VirtualGridContent({
           )}
           onPrevArtist={() => handleViewerStepArtist(-1)}
           onNextArtist={() => handleViewerStepArtist(1)}
+          promptParts={
+            viewerCoord
+              ? (yPromptPartsByIndex.get(viewerCoord.yIndex) ?? null)
+              : null
+          }
         />
 
         <ArtistPromptDialog
