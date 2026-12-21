@@ -325,6 +325,21 @@
     ,"jumpToModelRow": "跳转到 {model} 的第 {row} 行"
     ,"modelInProgress": "评测中"
     ,"comparisonInProgressNote": "评测中的模型暂不参与对比，完结后自动加入。"
+    ,"mobileBrowseModeLabel": "浏览方式"
+    ,"mobileSingleModelMode": "单模型浏览"
+    ,"mobileStatsSummary": "{favoritesCount} 条收藏 · {modelsCount} 个已完结评测"
+    ,"mobileSelectModel": "切换评测模型"
+    ,"mobileActiveModelLabel": "当前评测"
+    ,"mobileNoCompletedModels": "暂无已完结评测可展示，评测完结后将自动加入。"
+    ,"mobileViewSceneDetails": "查看全部场景"
+    ,"mobileOpenImage": "打开全屏查看：{label}"
+    ,"previousSlide": "上一张图片"
+    ,"nextSlide": "下一张图片"
+    ,"lineNumberBadge": "第 {line} 行"
+    ,"sceneGroupProgress": "场景 {current} / {total}"
+    ,"sceneJumpNavLabel": "场景目录"
+    ,"detailNoScenes": "暂无可展示的场景图片。"
+    ,"viewerOpenModelRow": "前往模型第 {line} 行"
   }
   ,"imageViewer": {
     "close": "关闭",

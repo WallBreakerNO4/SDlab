@@ -1,29 +1,21 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useUserPreferences } from "@/components/user-preferences-provider";
 import { BlurhashCanvas } from "@/components/comfyui/blurhash-canvas";
 import { GridImage } from "@/components/comfyui/grid-image";
-import { useRenderableVariantSource } from "@/components/comfyui/use-renderable-variant-source";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   flattenRowSlides,
   getCompleteModels,
   hasInProgressModels,
   type ComparisonModel,
   type ComparisonSlice,
-  type ComparisonSlide,
 } from "@/lib/style-comparison";
 import {
   fetchComparisonSlice,
@@ -38,9 +30,22 @@ import {
   buildVisibleComparisonXColumns,
   getComparisonBlurhash,
   getComparisonPlaceholderBlurhash,
+  getSceneColumnDescription,
   getVariantBoundValue,
   wrapSlideIndex,
 } from "./comparison-matrix-utils";
+import {
+  FavoritesFullscreenViewer,
+  type FavoritesViewerSlideData,
+} from "./favorites-fullscreen-viewer";
+import { isFavoritesMobileWidth } from "./mobile-browse-types";
+import { MobileDetailSceneGroups } from "./mobile-detail-scene-groups";
+
+type DetailViewerScrollSnapshot = {
+  target: "mobile" | "desktop";
+  top: number;
+  left: number;
+};
 
 export default function FavoriteComparisonDetail({
   styleKey,
@@ -48,9 +53,11 @@ export default function FavoriteComparisonDetail({
   styleKey: string;
 }) {
   const t = useTranslations("styleFavorites");
+  const locale = useLocale();
   const { user } = useAuth();
   const { showNsfw } = useUserPreferences();
   const rowVariantKey = showNsfw ? "nsfw" : "sfw";
+  const isMobileFromMediaQuery = useIsMobile();
   const [favorite, setFavorite] = useState<{
     style_key: string;
     label: string;
@@ -72,6 +79,77 @@ export default function FavoriteComparisonDetail({
     index: number;
     xIndex?: number;
   } | null>(null);
+  const [mainWidth, setMainWidth] = useState(0);
+  const mobileScrollRef = useRef<HTMLDivElement | null>(null);
+  const desktopScrollRef = useRef<HTMLDivElement | null>(null);
+  const viewerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const viewerScrollSnapshotRef =
+    useRef<DetailViewerScrollSnapshot | null>(null);
+  const mainObserverRef = useRef<ResizeObserver | null>(null);
+
+  const bindMainElement = useCallback((node: HTMLElement | null) => {
+    mainObserverRef.current?.disconnect();
+    mainObserverRef.current = null;
+    if (!node) return;
+    setMainWidth(node.clientWidth);
+    const observer = new ResizeObserver(() => setMainWidth(node.clientWidth));
+    observer.observe(node);
+    mainObserverRef.current = observer;
+  }, []);
+  useEffect(
+    () => () => {
+      mainObserverRef.current?.disconnect();
+      mainObserverRef.current = null;
+    },
+    [],
+  );
+  const isMobileLayout =
+    mainWidth > 0 ? isFavoritesMobileWidth(mainWidth) : isMobileFromMediaQuery;
+
+  const captureViewerOrigin = useCallback(
+    (triggerEl: HTMLButtonElement | null) => {
+      viewerTriggerRef.current = triggerEl;
+      viewerScrollSnapshotRef.current = isMobileLayout
+        ? {
+            target: "mobile",
+            top: mobileScrollRef.current?.scrollTop ?? 0,
+            left: 0,
+          }
+        : {
+            target: "desktop",
+            top: desktopScrollRef.current?.scrollTop ?? 0,
+            left: desktopScrollRef.current?.scrollLeft ?? 0,
+          };
+    },
+    [isMobileLayout],
+  );
+  const restoreViewerScroll = useCallback(() => {
+    const snapshot = viewerScrollSnapshotRef.current;
+    if (!snapshot) return;
+    if (snapshot.target === "mobile") {
+      const container = mobileScrollRef.current;
+      if (container) container.scrollTop = snapshot.top;
+      return;
+    }
+    const container = desktopScrollRef.current;
+    if (!container) return;
+    container.scrollTop = snapshot.top;
+    container.scrollLeft = snapshot.left;
+  }, []);
+  const handleViewerCloseAutoFocus = useCallback(
+    (event: Event) => {
+      event.preventDefault();
+      restoreViewerScroll();
+      const trigger = viewerTriggerRef.current;
+      requestAnimationFrame(() => {
+        restoreViewerScroll();
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
+    },
+    [restoreViewerScroll],
+  );
 
   useEffect(() => {
     if (!user) return;
@@ -176,16 +254,22 @@ export default function FavoriteComparisonDetail({
     () => buildComparisonBlurhashLookup(slice?.placements ?? null),
     [slice],
   );
+  const indexesRecord = useMemo(() => Object.fromEntries(indexes), [indexes]);
   if (!user) return null;
   if (!favorite)
     return (
-      <main className="p-8 text-sm text-muted-foreground">{t("loading")}</main>
+      <main
+        ref={bindMainElement}
+        className="flex h-full min-h-0 items-center justify-center overflow-x-hidden overflow-y-auto p-8 text-center text-sm text-muted-foreground"
+      >
+        {t("loading")}
+      </main>
     );
 
   const dialogData = dialog
     ? (() => {
-        const [runDir, yIndex] = dialog.key.split("|");
-        const state = rows.get(`${runDir}|${yIndex}`);
+        const [runDir, yIndexToken] = dialog.key.split("|");
+        const state = rows.get(`${runDir}|${yIndexToken}`);
         const allSlides = flattenRowSlides(
           state?.status === "ready" ? state.row : null,
         );
@@ -196,13 +280,21 @@ export default function FavoriteComparisonDetail({
         const placement = (slice?.placements[styleKey] ?? []).find(
           (item) => item.run_dir === runDir,
         );
-        const slide = slides[dialog.index] ?? null;
-        return {
-          slides,
-          slide,
-          access: accessByRun.get(runDir) ?? null,
-          blurhash:
-            slide && placement
+        const parsedYIndex = Number.parseInt(yIndexToken, 10);
+        const yIndex = placement
+          ? placement.y_index
+          : Number.isInteger(parsedYIndex)
+            ? parsedYIndex
+            : null;
+        const model =
+          completeModels.find((item) => item.run_dir === runDir) ?? null;
+        const modelName = model?.name ?? runDir;
+        const viewerSlides: FavoritesViewerSlideData[] = slides.map(
+          (slide) => ({
+            id: `${styleKey}|${runDir}|${slide.xIndex}|${slide.batchIndex}`,
+            slide,
+            alt: `${favorite.label} × ${modelName}`,
+            blurhash: placement
               ? getComparisonBlurhash(
                   blurhashLookup,
                   runDir,
@@ -212,324 +304,295 @@ export default function FavoriteComparisonDetail({
                   slide.item.blurhash,
                 )
               : null,
+            sceneDescription:
+              getSceneColumnDescription(
+                xColumns,
+                dialog.xIndex ?? slide.xIndex,
+                locale,
+              ) || null,
+            modelName,
+            runDir,
+            yIndex,
+          }),
+        );
+        return {
+          slides: viewerSlides,
+          access: accessByRun.get(runDir) ?? null,
         };
       })()
     : null;
-  return (
-    <main className="flex h-full min-h-0 flex-col overflow-hidden px-4 py-6 sm:px-6">
-      <div className="mx-auto flex w-full max-w-[1600px] min-h-0 flex-1 flex-col gap-4">
-        <div>
-          <Link
-            href="/favorites"
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <ChevronLeft className="size-3.5" aria-hidden="true" />
-            {t("backToFavorites")}
-          </Link>
-          <h1 className="mt-3 max-w-3xl text-xl font-semibold tracking-tight">
-            {favorite.label}
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t("visibleModels", { count: completeModels.length })}
-          </p>
-          {hasInProgress ? <ComparisonInProgressNote /> : null}
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/40">
-          <table className="w-full min-w-[720px] table-fixed border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-border/40">
-                <th className="sticky top-0 left-0 z-20 w-48 border-r border-border/40 bg-background/85 px-4 py-3 text-left text-[11px] font-semibold tracking-widest text-muted-foreground uppercase backdrop-blur-md">
-                  {t("comparisonScene")}
-                </th>
-                {completeModels.map((model) => (
-                  <th
-                    key={model.run_dir}
-                    className="sticky top-0 z-10 w-44 bg-background/85 px-3 py-3 text-left text-[13px] font-semibold backdrop-blur-md"
-                  >
-                    <Link
-                      href={`/models/${encodeURIComponent(model.run_dir)}`}
-                      className="transition-colors hover:text-primary hover:underline"
-                    >
-                      {model.name ?? model.run_dir}
-                    </Link>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {xColumns.map((column) => (
-                <tr key={column.x_index} className="border-b border-border/40">
-                  <th className="sticky left-0 z-10 border-r border-border/40 bg-background px-4 py-3 text-left align-top">
-                    <div className="max-w-44 text-[13px] leading-snug font-medium">
-                      {column.description?.zh ??
-                        column.description?.en ??
-                        column.type ??
-                        `#${column.x_index + 1}`}
-                    </div>
-                  </th>
-                  {models.map((model) => {
-                    const placement = (slice?.placements[styleKey] ?? []).find(
-                      (item) => item.run_dir === model.run_dir,
-                    );
-                    const key = placement
-                      ? `${model.run_dir}|${placement.y_index}`
-                      : "";
-                    const state = sliceError
-                      ? ({ status: "error" } satisfies ComparisonRowState)
-                      : resolveComparisonRowState(
-                          slice === null || placement !== undefined,
-                          placement ? rows.get(key) : undefined,
-                        );
-                    const row = state.status === "ready" ? state.row : null;
-                    const slides = row
-                      ? flattenRowSlides(row).filter(
-                          (slide) => slide.xIndex === column.x_index,
-                        )
-                      : [];
-                    const index = wrapSlideIndex(
-                      indexes.get(`${key}|${column.x_index}`) ?? 0,
-                      slides.length,
-                    );
-                    const slide = slides[index] ?? null;
-                    const blurhash = placement
-                      ? slide
-                        ? getComparisonBlurhash(
-                            blurhashLookup,
-                            model.run_dir,
-                            placement.y_index,
-                            slide.xIndex,
-                            slide.batchIndex,
-                            slide.item.blurhash,
-                          )
-                        : getComparisonPlaceholderBlurhash(
-                            blurhashLookup,
-                            model.run_dir,
-                            placement.y_index,
-                            column.x_index,
-                          )
-                      : null;
-                    const access = accessByRun.get(model.run_dir) ?? null;
-                    return (
-                      <td key={model.run_dir} className="p-2.5 align-top">
-                        <div
-                          data-testid="favorite-comparison-image-frame"
-                          className="aspect-[13/19] w-full overflow-hidden rounded-lg bg-muted/40"
-                        >
-                          <button
-                            type="button"
-                            className="block h-full w-full"
-                            onClick={() =>
-                              slide &&
-                              setDialog({ key, index, xIndex: column.x_index })
-                            }
-                            disabled={!slide}
-                          >
-                            {state.status === "loading" && blurhash ? (
-                              <BlurhashCanvas
-                                blurhash={blurhash}
-                                className="h-full w-full object-cover blur-md"
-                              />
-                            ) : state.status === "loading" ? (
-                              <div
-                                data-testid="comparison-image-skeleton"
-                                data-state="loading"
-                                className="h-full w-full animate-pulse bg-muted/60"
-                              />
-                            ) : slide ? (
-                              <GridImage
-                                thumbVariants={slide.item.thumb}
-                                blurhash={blurhash}
-                                alt={`${favorite.label} × ${model.name ?? model.run_dir}`}
-                                currentUserId={user.id}
-                                grant={access?.grant ?? null}
-                                privateProof={slide.item.private_key_proof ?? null}
-                                onRefreshViewAccess={async () => access ?? null}
-                              />
-                            ) : (
-                              <div
-                                data-state={
-                                  state.status === "ready"
-                                    ? "missing"
-                                    : state.status
-                                }
-                                className="flex h-full items-center justify-center text-[11px] text-muted-foreground/50"
-                              >
-                                {t("noImage")}
-                              </div>
-                            )}
-                          </button>
-                        </div>
-                        {slides.length > 1 ? (
-                          <div className="mt-1.5 flex items-center justify-center gap-3">
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="size-6 rounded-full"
-                              onClick={() =>
-                                setIndexes((current) =>
-                                  new Map(current).set(
-                                    `${key}|${column.x_index}`,
-                                    wrapSlideIndex(index - 1, slides.length),
-                                  ),
-                                )
-                              }
-                            >
-                              <ChevronLeft className="size-3" />
-                            </Button>
-                            <span className="text-[11px] text-muted-foreground tabular-nums">
-                              {index + 1}/{slides.length}
-                            </span>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="size-6 rounded-full"
-                              onClick={() =>
-                                setIndexes((current) =>
-                                  new Map(current).set(
-                                    `${key}|${column.x_index}`,
-                                    wrapSlideIndex(index + 1, slides.length),
-                                  ),
-                                )
-                              }
-                            >
-                              <ChevronRight className="size-3" />
-                            </Button>
-                          </div>
-                        ) : null}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {dialogData ? (
-          <DetailDialog
-            open={!!dialog}
-            slide={dialogData.slide}
-            slides={dialogData.slides}
-            blurhash={dialogData.blurhash}
-            access={dialogData.access}
-            userId={user.id}
-            onOpenChange={(open) => {
-              if (!open) setDialog(null);
-            }}
-            current={dialog?.index ?? 0}
-            onPrevious={() =>
-              setDialog((current) =>
-                current
-                  ? {
-                      ...current,
-                      index: wrapSlideIndex(
-                        current.index - 1,
-                        dialogData.slides.length,
-                      ),
-                    }
-                  : current,
-              )
-            }
-            onNext={() =>
-              setDialog((current) =>
-                current
-                  ? {
-                      ...current,
-                      index: wrapSlideIndex(
-                        current.index + 1,
-                        dialogData.slides.length,
-                      ),
-                    }
-                  : current,
-              )
-            }
-          />
-        ) : null}
-      </div>
-    </main>
-  );
-}
 
-function DetailDialog({
-  open,
-  slide,
-  slides,
-  blurhash,
-  access,
-  userId,
-  onOpenChange,
-  current,
-  onPrevious,
-  onNext,
-}: {
-  open: boolean;
-  slide: ComparisonSlide | null;
-  slides: ComparisonSlide[];
-  blurhash: string | null;
-  access: ComparisonSlice["access"][number] | null;
-  userId: string;
-  onOpenChange: (open: boolean) => void;
-  current: number;
-  onPrevious: () => void;
-  onNext: () => void;
-}) {
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const { src, loading } = useRenderableVariantSource({
-    variants: open ? (slide?.item.display ?? null) : null,
-    currentUserId: userId,
-    grant: access?.grant ?? null,
-    privateProof: open ? (slide?.item.private_key_proof ?? null) : null,
-    onRefreshViewAccess: async () => access,
-  });
-  const isLoaded = src !== null && loadedSrc === src;
+  // 全屏查看器内部通过 useRenderableVariantSource 传递当前 slide 的私有证明：
+  // privateProof: open ? (slide?.item.private_key_proof ?? null) : null
+  const viewer = (
+    <FavoritesFullscreenViewer
+      open={Boolean(dialog && dialogData)}
+      onOpenChange={(open) => {
+        if (!open) setDialog(null);
+      }}
+      title={favorite.label}
+      slides={dialogData?.slides ?? []}
+      currentIndex={
+        dialog && dialogData && dialogData.slides.length > 0
+          ? wrapSlideIndex(dialog.index, dialogData.slides.length)
+          : 0
+      }
+      onSelectIndex={(nextIndex) =>
+        setDialog((current) =>
+          current ? { ...current, index: nextIndex } : current,
+        )
+      }
+      currentUserId={user.id}
+      access={dialogData?.access ?? null}
+      onRefreshViewAccess={async () => dialogData?.access ?? null}
+      onCloseAutoFocus={handleViewerCloseAutoFocus}
+    />
+  );
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl">
-        <DialogHeader className="sr-only">
-          <DialogTitle>Image preview</DialogTitle>
-          <DialogDescription>Image preview</DialogDescription>
-        </DialogHeader>
-        <div className="relative flex min-h-[55vh] items-center justify-center overflow-hidden rounded-lg bg-black">
-          {blurhash ? (
-            <BlurhashCanvas
-              blurhash={blurhash}
-              className={`absolute inset-0 h-full w-full object-cover blur-md transition-opacity duration-500 ${isLoaded ? "opacity-0" : "opacity-100"}`}
-            />
-          ) : null}
-          {src ? (
-            <img
-              src={src}
-              alt="Image preview"
-              className={`relative z-10 max-h-[75vh] max-w-full object-contain transition-opacity duration-500 ${isLoaded ? "opacity-100" : "opacity-0"}`}
-              onLoad={() => setLoadedSrc(src)}
-            />
-          ) : !blurhash ? (
-            <span className="text-sm text-white/70">
-              {loading ? "Loading..." : "-"}
-            </span>
-          ) : null}
-        </div>
-        <div className="flex items-center justify-between">
-          <Button
-            size="icon"
-            variant="outline"
-            onClick={onPrevious}
-            disabled={slides.length <= 1}
+    <main
+      ref={bindMainElement}
+      className={
+        isMobileLayout
+          ? "flex h-full min-h-0 flex-col overflow-hidden"
+          : "flex h-full min-h-0 flex-col overflow-hidden px-4 py-6 sm:px-6 [@media(max-height:480px)]:overflow-y-auto"
+      }
+    >
+      {isMobileLayout ? (
+        <MobileDetailSceneGroups
+          locale={locale}
+          userId={user.id}
+          favorite={favorite}
+          completeModels={completeModels}
+          hasInProgress={hasInProgress}
+          xColumns={xColumns}
+          slice={slice}
+          sliceError={sliceError}
+          rows={rows}
+          blurhashLookup={blurhashLookup}
+          indexes={indexesRecord}
+          onShiftCellSlide={(cellKey, slideCount, delta) =>
+            setIndexes((current) =>
+              new Map(current).set(
+                cellKey,
+                wrapSlideIndex(
+                  (current.get(cellKey) ?? 0) + delta,
+                  slideCount,
+                ),
+              ),
+            )
+          }
+          onOpenViewer={(runDir, yIndex, xIndex, slideIndex, triggerEl) => {
+            captureViewerOrigin(triggerEl);
+            setDialog({
+              key: `${runDir}|${yIndex}`,
+              index: slideIndex,
+              xIndex,
+            });
+          }}
+          scrollContainerRef={mobileScrollRef}
+        />
+      ) : (
+        <div className="mx-auto flex w-full max-w-[1600px] min-h-0 flex-1 flex-col gap-4">
+          <div>
+            <Link
+              href="/favorites"
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+              {t("backToFavorites")}
+            </Link>
+            <h1 className="mt-3 max-w-3xl text-xl font-semibold tracking-tight">
+              {favorite.label}
+            </h1>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("visibleModels", { count: completeModels.length })}
+            </p>
+            {hasInProgress ? <ComparisonInProgressNote /> : null}
+          </div>
+          <div
+            ref={desktopScrollRef}
+            className="min-h-0 flex-1 overflow-auto rounded-xl border border-border/40 [@media(max-height:480px)]:min-h-[220px]"
           >
-            <ChevronLeft className="size-4" />
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            {slides.length ? `${current + 1}/${slides.length}` : "-"}
-          </span>
-          <Button
-            size="icon"
-            variant="outline"
-            onClick={onNext}
-            disabled={slides.length <= 1}
-          >
-            <ChevronRight className="size-4" />
-          </Button>
+            <table className="w-full min-w-[720px] table-fixed border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-border/40">
+                  <th className="sticky top-0 left-0 z-20 w-48 border-r border-border/40 bg-background/85 px-4 py-3 text-left text-[11px] font-semibold tracking-widest text-muted-foreground uppercase backdrop-blur-md">
+                    {t("comparisonScene")}
+                  </th>
+                  {completeModels.map((model) => (
+                    <th
+                      key={model.run_dir}
+                      className="sticky top-0 z-10 w-44 bg-background/85 px-3 py-3 text-left text-[13px] font-semibold backdrop-blur-md"
+                    >
+                      <Link
+                        href={`/models/${encodeURIComponent(model.run_dir)}`}
+                        className="transition-colors hover:text-primary hover:underline"
+                      >
+                        {model.name ?? model.run_dir}
+                      </Link>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {xColumns.map((column) => (
+                  <tr key={column.x_index} className="border-b border-border/40">
+                    <th className="sticky left-0 z-10 border-r border-border/40 bg-background px-4 py-3 text-left align-top">
+                      <div className="max-w-44 text-[13px] leading-snug font-medium">
+                        {column.description?.zh ??
+                          column.description?.en ??
+                          column.type ??
+                          `#${column.x_index + 1}`}
+                      </div>
+                    </th>
+                    {completeModels.map((model) => {
+                      const placement = (
+                        slice?.placements[styleKey] ?? []
+                      ).find((item) => item.run_dir === model.run_dir);
+                      const key = placement
+                        ? `${model.run_dir}|${placement.y_index}`
+                        : "";
+                      const state = sliceError
+                        ? ({ status: "error" } satisfies ComparisonRowState)
+                        : resolveComparisonRowState(
+                            slice === null || placement !== undefined,
+                            placement ? rows.get(key) : undefined,
+                          );
+                      const row = state.status === "ready" ? state.row : null;
+                      const slides = row
+                        ? flattenRowSlides(row).filter(
+                            (slide) => slide.xIndex === column.x_index,
+                          )
+                        : [];
+                      const index = wrapSlideIndex(
+                        indexes.get(`${key}|${column.x_index}`) ?? 0,
+                        slides.length,
+                      );
+                      const slide = slides[index] ?? null;
+                      const blurhash = placement
+                        ? slide
+                          ? getComparisonBlurhash(
+                              blurhashLookup,
+                              model.run_dir,
+                              placement.y_index,
+                              slide.xIndex,
+                              slide.batchIndex,
+                              slide.item.blurhash,
+                            )
+                          : getComparisonPlaceholderBlurhash(
+                              blurhashLookup,
+                              model.run_dir,
+                              placement.y_index,
+                              column.x_index,
+                            )
+                        : null;
+                      const access = accessByRun.get(model.run_dir) ?? null;
+                      return (
+                        <td key={model.run_dir} className="p-2.5 align-top">
+                          <div
+                            data-testid="favorite-comparison-image-frame"
+                            className="aspect-[13/19] w-full overflow-hidden rounded-lg bg-muted/40"
+                          >
+                            <button
+                              type="button"
+                              className="block h-full w-full"
+                              onClick={(event) => {
+                                if (!slide) return;
+                                captureViewerOrigin(event.currentTarget);
+                                setDialog({
+                                  key,
+                                  index,
+                                  xIndex: column.x_index,
+                                });
+                              }}
+                              disabled={!slide}
+                            >
+                              {state.status === "loading" && blurhash ? (
+                                <BlurhashCanvas
+                                  blurhash={blurhash}
+                                  className="h-full w-full object-cover blur-md"
+                                />
+                              ) : state.status === "loading" ? (
+                                <div
+                                  data-testid="comparison-image-skeleton"
+                                  data-state="loading"
+                                  className="h-full w-full animate-pulse bg-muted/60"
+                                />
+                              ) : slide ? (
+                                <GridImage
+                                  thumbVariants={slide.item.thumb}
+                                  blurhash={blurhash}
+                                  alt={`${favorite.label} × ${model.name ?? model.run_dir}`}
+                                  currentUserId={user.id}
+                                  grant={access?.grant ?? null}
+                                  privateProof={slide.item.private_key_proof ?? null}
+                                  onRefreshViewAccess={async () => access ?? null}
+                                />
+                              ) : (
+                                <div
+                                  data-state={
+                                    state.status === "ready"
+                                      ? "missing"
+                                      : state.status
+                                  }
+                                  className="flex h-full items-center justify-center text-[11px] text-muted-foreground/50"
+                                >
+                                  {t("noImage")}
+                                </div>
+                              )}
+                            </button>
+                          </div>
+                          {slides.length > 1 ? (
+                            <div className="mt-1.5 flex items-center justify-center gap-3">
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-6 rounded-full"
+                                aria-label={t("previousSlide")}
+                                onClick={() =>
+                                  setIndexes((current) =>
+                                    new Map(current).set(
+                                      `${key}|${column.x_index}`,
+                                      wrapSlideIndex(index - 1, slides.length),
+                                    ),
+                                  )
+                                }
+                              >
+                                <ChevronLeft className="size-3" />
+                              </Button>
+                              <span className="text-[11px] text-muted-foreground tabular-nums">
+                                {index + 1}/{slides.length}
+                              </span>
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="size-6 rounded-full"
+                                aria-label={t("nextSlide")}
+                                onClick={() =>
+                                  setIndexes((current) =>
+                                    new Map(current).set(
+                                      `${key}|${column.x_index}`,
+                                      wrapSlideIndex(index + 1, slides.length),
+                                    ),
+                                  )
+                                }
+                              >
+                                <ChevronRight className="size-3" />
+                              </Button>
+                            </div>
+                          ) : null}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </DialogContent>
-    </Dialog>
+      )}
+      {viewer}
+    </main>
   );
 }
