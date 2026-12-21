@@ -198,7 +198,7 @@ export function wrapSlideIndex(index: number, length: number): number {
   return ((index % length) + length) % length;
 }
 
-type SceneDescriptionColumn = {
+export type SceneDescriptionColumn = {
   x_index: number;
   type: string | null;
   description: { zh?: string | null; en?: string | null } | null;

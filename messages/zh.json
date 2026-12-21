@@ -345,6 +345,17 @@
     ,"sceneJumpNavLabel": "场景目录"
     ,"detailNoScenes": "暂无可展示的场景图片。"
     ,"viewerOpenModelRow": "前往模型第 {line} 行"
+    ,"mobilePairCompareMode": "双模型对比"
+    ,"mobileMatrixMode": "完整矩阵"
+    ,"mobilePairModelALabel": "模型 A"
+    ,"mobilePairModelBLabel": "模型 B"
+    ,"mobilePairSelectModelA": "选择模型 A"
+    ,"mobilePairSelectModelB": "选择模型 B"
+    ,"mobilePairSwapModels": "互换两个对比模型"
+    ,"mobilePairNeedTwoModels": "至少需要 2 个已完结评测才能进行双模型并排对比。"
+    ,"mobileOpenImageWithModel": "打开全屏查看：{label}（{model}）"
+    ,"mobileMatrixScrollHint": "可左右滑动查看全部已完结评测"
+    ,"syncModeHelpClose": "关闭帮助说明"
   }
   ,"imageViewer": {
     "close": "关闭",
