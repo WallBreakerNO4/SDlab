@@ -13,9 +13,11 @@ import {
 } from "../components/comfyui/mobile-gallery-layout";
 import {
   buildScrollAnchor,
+  resolvePromptSummary,
   resolveScrollOffsetFromAnchor,
 } from "../components/comfyui/virtual-grid-utils";
 import {
+  classifyContainerWidth,
   getDefaultViewModeForBucket,
   normalizeViewModeForBucket,
   readStoredModelDetailViewPrefs,
@@ -26,6 +28,14 @@ import {
 test("默认视图桶：narrow 为双列画廊 gallery，wide 为矩阵 matrix", () => {
   assert.equal(getDefaultViewModeForBucket("narrow"), "gallery");
   assert.equal(getDefaultViewModeForBucket("wide"), "matrix");
+});
+
+test("720–767px 移动视口强制 narrow，平板与桌面仍按容器宽度分桶", () => {
+  assert.equal(classifyContainerWidth(740, true), "narrow");
+  assert.equal(classifyContainerWidth(767, true), "narrow");
+  assert.equal(classifyContainerWidth(752, false), "wide");
+  assert.equal(classifyContainerWidth(720, false), "wide");
+  assert.equal(classifyContainerWidth(420, false), "narrow");
 });
 
 test("旧偏好 single 在窄屏平滑迁移为 gallery，宽屏保留 single 桌面模式", () => {
@@ -68,6 +78,52 @@ test("normalizeViewModeForBucket 保证画廊只出现在窄屏、桌面 gallery
   assert.equal(normalizeViewModeForBucket("single", "wide"), "single");
 });
 
+test("画廊卡片与紧凑矩阵共用 Artist → Common → Legacy 摘要和复制回落", () => {
+  const labels = {
+    copyArtist: "复制 Artist",
+    copyCommonPrompt: "复制 Common",
+    copyPrompt: "复制 Prompt",
+  };
+  const artist = resolvePromptSummary({
+    artist: "artist prompt",
+    commonPrompt: "common prompt",
+    legacyLabel: "legacy prompt",
+    labels,
+  });
+  assert.equal(artist.summary, "artist prompt");
+  assert.deepEqual(artist.copyAction, {
+    value: "artist prompt",
+    kind: "artist",
+    label: labels.copyArtist,
+  });
+
+  const common = resolvePromptSummary({
+    artist: null,
+    commonPrompt: "common prompt",
+    legacyLabel: "legacy prompt",
+    labels,
+  });
+  assert.equal(common.copyAction?.kind, "common");
+
+  const legacy = resolvePromptSummary({
+    artist: null,
+    commonPrompt: null,
+    legacyLabel: "legacy prompt",
+    labels,
+  });
+  assert.equal(legacy.copyAction?.kind, null);
+  assert.equal(legacy.copyAction?.value, "legacy prompt");
+
+  const empty = resolvePromptSummary({
+    artist: null,
+    commonPrompt: null,
+    legacyLabel: "-",
+    labels,
+  });
+  assert.equal(empty.hasSummary, false);
+  assert.equal(empty.copyAction, null);
+});
+
 test("双列画廊虚拟行分组与行号 ↔ 虚拟行双向映射", () => {
   assert.equal(GALLERY_COLUMN_COUNT, 2);
   assert.equal(getVirtualRowCount(0, "gallery"), 0);
@@ -76,7 +132,6 @@ test("双列画廊虚拟行分组与行号 ↔ 虚拟行双向映射", () => {
 
   assert.deepEqual(getListIndexesForVirtualRow(0, 5, "gallery"), [0, 1]);
   assert.deepEqual(getListIndexesForVirtualRow(1, 5, "gallery"), [2, 3]);
-  assert.deepEqual(getListIndexesForVirtualRow(2, 5, "gallery"), [4]);
   assert.deepEqual(getListIndexesForVirtualRow(2, 5, "gallery"), [4]);
   assert.deepEqual(getListIndexesForVirtualRow(1, 5, "matrix"), [1]);
 

@@ -32,8 +32,8 @@ const LEFT_COLUMN_WIDTH = 220;
 const COMPACT_LEFT_COLUMN_WIDTH = 96;
 const CELL_PADDING_PX = 8;
 
-// 单列视图常量：卡片最大宽 560 含边框与 p-2，左右各留 8px 外边距（px-2）。
-const SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH = 374;
+// 各视图首次测量前的回退视口宽；单列卡片最大宽 560，左右各留 8px 外边距。
+const NARROW_VIEW_FALLBACK_VIEWPORT_WIDTH = 374;
 const SINGLE_CARD_OUTER_HORIZONTAL_PADDING = 16;
 const SINGLE_IMAGE_MIN_WIDTH = 200;
 const SINGLE_IMAGE_MAX_WIDTH = 528;
@@ -243,7 +243,7 @@ export function useVirtualGridLayout({
   const galleryMetrics = useMemo(
     () =>
       calculateGalleryCardMetrics(
-        scrollViewportWidth ?? SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH,
+        scrollViewportWidth ?? NARROW_VIEW_FALLBACK_VIEWPORT_WIDTH,
         preferredAspectRatio,
       ),
     [preferredAspectRatio, scrollViewportWidth],
@@ -253,7 +253,7 @@ export function useVirtualGridLayout({
     () =>
       calculateCompactMatrixMetrics({
         viewportWidth:
-          scrollViewportWidth ?? SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH,
+          scrollViewportWidth ?? NARROW_VIEW_FALLBACK_VIEWPORT_WIDTH,
         preferredAspectRatio,
         imageSize: matrixImageSize,
       }),
@@ -343,7 +343,7 @@ export function useVirtualGridLayout({
     const availableWidth =
       scrollViewportWidth && scrollViewportWidth > 0
         ? scrollViewportWidth
-        : SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH;
+        : NARROW_VIEW_FALLBACK_VIEWPORT_WIDTH;
     return Math.max(
       SINGLE_IMAGE_MIN_WIDTH,
       Math.min(

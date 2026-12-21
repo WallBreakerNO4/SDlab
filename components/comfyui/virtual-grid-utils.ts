@@ -39,6 +39,46 @@ export function normalizePromptPart(
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export function resolvePromptSummary({
+  artist,
+  commonPrompt,
+  legacyLabel,
+  labels,
+}: {
+  artist: string | null;
+  commonPrompt: string | null;
+  legacyLabel: string;
+  labels: {
+    copyArtist: string;
+    copyCommonPrompt: string;
+    copyPrompt: string;
+  };
+}): {
+  summary: string;
+  hasSummary: boolean;
+  copyAction: {
+    value: string;
+    kind: "artist" | "common" | null;
+    label: string;
+  } | null;
+} {
+  const summary = artist ?? commonPrompt ?? legacyLabel;
+  const trimmedSummary = summary.trim();
+  const hasSummary = trimmedSummary.length > 0 && trimmedSummary !== "-";
+  const copyAction = artist
+    ? { value: artist, kind: "artist" as const, label: labels.copyArtist }
+    : commonPrompt
+      ? {
+          value: commonPrompt,
+          kind: "common" as const,
+          label: labels.copyCommonPrompt,
+        }
+      : hasSummary
+        ? { value: legacyLabel, kind: null, label: labels.copyPrompt }
+        : null;
+  return { summary, hasSummary, copyAction };
+}
+
 export function normalizePromptParts(
   promptParts: PromptParts | null | undefined,
 ): PromptParts | null {

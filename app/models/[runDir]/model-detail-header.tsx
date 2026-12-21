@@ -8,9 +8,10 @@ import {
   InformationCircleIcon,
   LinkSquare02Icon,
 } from "@hugeicons/core-free-icons";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 
 import { Link } from "@/i18n/navigation";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import type { EvaluationStatus } from "@/lib/comfyui-types";
 import {
@@ -36,34 +37,6 @@ const ACTION_LINK_CLASS =
 const SHEET_ACTION_LINK_CLASS =
   "hover:bg-primary/10 hover:text-primary text-muted-foreground focus-visible:ring-ring inline-flex min-h-[44px] items-center gap-1.5 rounded-md border border-border/40 bg-background/50 px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-none";
 
-const MOBILE_VIEWPORT_QUERY = "(max-width: 767px)";
-
-function subscribeMobileViewport(onStoreChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  const mediaQuery = window.matchMedia(MOBILE_VIEWPORT_QUERY);
-  mediaQuery.addEventListener("change", onStoreChange);
-  return () => mediaQuery.removeEventListener("change", onStoreChange);
-}
-
-function getMobileViewportSnapshot() {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia(MOBILE_VIEWPORT_QUERY).matches
-  );
-}
-
-function getMobileViewportServerSnapshot() {
-  return false;
-}
-
-function useIsMobileViewport() {
-  return useSyncExternalStore(
-    subscribeMobileViewport,
-    getMobileViewportSnapshot,
-    getMobileViewportServerSnapshot,
-  );
-}
-
 export function ModelDetailHeader({
   detailData,
   guideHref,
@@ -73,7 +46,7 @@ export function ModelDetailHeader({
 }: ModelDetailHeaderProps) {
   const t = useTranslations("modelDetail");
   const locale = useLocale();
-  const isMobileViewport = useIsMobileViewport();
+  const isMobileViewport = useIsMobile();
   const [infoSheetOpen, setInfoSheetOpen] = useState(false);
   const modelName = detailData.run.model?.name || detailData.run.run_dir;
   const modelDesc =
@@ -87,7 +60,10 @@ export function ModelDetailHeader({
     ? t("statusInProgress")
     : t("statusComplete");
 
-  const renderActionLinks = (linkClassName: string) => (
+  const renderActionLinks = (
+    linkClassName: string,
+    onBeforeRequireLogin?: () => void,
+  ) => (
     <>
       {links?.homepage ? (
         <a
@@ -157,7 +133,10 @@ export function ModelDetailHeader({
         ) : (
           <button
             type="button"
-            onClick={onRequireLogin}
+            onClick={() => {
+              onBeforeRequireLogin?.();
+              onRequireLogin();
+            }}
             data-testid="model-detail-workflow-action"
             className={linkClassName}
           >
@@ -283,86 +262,9 @@ export function ModelDetailHeader({
               ) : null}
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {links?.homepage ? (
-                  <a
-                    href={links.homepage}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="model-detail-homepage-link"
-                    className={SHEET_ACTION_LINK_CLASS}
-                  >
-                    <HugeiconsIcon
-                      icon={LinkSquare02Icon}
-                      className="size-3 shrink-0"
-                      strokeWidth={2}
-                    />
-                    {t("homepage")}
-                  </a>
-                ) : null}
-                {links?.huggingface ? (
-                  <a
-                    href={links.huggingface}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="model-detail-huggingface-link"
-                    className={SHEET_ACTION_LINK_CLASS}
-                  >
-                    <HuggingFace.Color className="size-3 shrink-0" />
-                    {t("huggingface")}
-                  </a>
-                ) : null}
-                {links?.civitai ? (
-                  <a
-                    href={links.civitai}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="model-detail-civitai-link"
-                    className={SHEET_ACTION_LINK_CLASS}
-                  >
-                    <Civitai.Color className="size-3 shrink-0" />
-                    {t("civitai")}
-                  </a>
-                ) : null}
-                {guideHref ? (
-                  <a
-                    href={guideHref}
-                    data-testid="model-detail-guide-link"
-                    className={SHEET_ACTION_LINK_CLASS}
-                  >
-                    <HugeiconsIcon
-                      icon={LinkSquare02Icon}
-                      className="size-3 shrink-0"
-                      strokeWidth={2}
-                    />
-                    {t("guide")}
-                  </a>
-                ) : null}
-                {workflow?.download_url ? (
-                  user ? (
-                    <a
-                      href={workflow.download_url}
-                      download
-                      data-testid="model-detail-workflow-action"
-                      className={SHEET_ACTION_LINK_CLASS}
-                    >
-                      <ComfyUI.Color className="size-3 shrink-0" />
-                      {t("downloadWorkflow")}
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setInfoSheetOpen(false);
-                        onRequireLogin();
-                      }}
-                      data-testid="model-detail-workflow-action"
-                      className={SHEET_ACTION_LINK_CLASS}
-                    >
-                      <ComfyUI.Color className="size-3 shrink-0" />
-                      {t("downloadWorkflow")}
-                    </button>
-                  )
-                ) : null}
+                {renderActionLinks(SHEET_ACTION_LINK_CLASS, () =>
+                  setInfoSheetOpen(false),
+                )}
               </div>
             </div>
           </SheetContent>

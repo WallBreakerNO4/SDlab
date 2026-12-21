@@ -5,7 +5,10 @@ import { useTranslations } from "next-intl";
 
 import { cn } from "@/lib/utils";
 import { VirtualGridPreviewCell } from "./virtual-grid-preview-cell";
-import { normalizePromptPart } from "./virtual-grid-utils";
+import {
+  normalizePromptPart,
+  resolvePromptSummary,
+} from "./virtual-grid-utils";
 import {
   FavoriteStarButton,
   resolveLegacyRowLabel,
@@ -103,17 +106,17 @@ export function MobileGalleryCard({
     yLabel,
     loadFailedLabel: t("loadFailed"),
   });
-  const summary = artist ?? commonPrompt ?? legacyLabel;
-  const hasSummary = summary.trim().length > 0 && summary.trim() !== "-";
+  const { summary, hasSummary, copyAction } = resolvePromptSummary({
+    artist,
+    commonPrompt,
+    legacyLabel,
+    labels: {
+      copyArtist: t("copyArtist"),
+      copyCommonPrompt: t("copyCommonPrompt"),
+      copyPrompt: t("copyPrompt"),
+    },
+  });
   const hasPromptParts = artist !== null || commonPrompt !== null;
-
-  const copyAction = artist
-    ? { value: artist, kind: "artist" as const, label: t("copyArtist") }
-    : commonPrompt
-      ? { value: commonPrompt, kind: "common" as const, label: t("copyCommonPrompt") }
-      : legacyLabel.trim().length > 0 && legacyLabel.trim() !== "-"
-        ? { value: legacyLabel, kind: null, label: t("copyPrompt") }
-        : null;
 
   const lineNumber = listIndex + 1;
 

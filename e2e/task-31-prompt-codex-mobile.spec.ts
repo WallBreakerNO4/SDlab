@@ -839,6 +839,12 @@ test.describe("task 31: mobile prompt codex", () => {
         await expect(
           page.getByRole("heading", { name: "登录以浏览提示词法典" }),
         ).toBeVisible();
+        const footer = page.locator('[data-site-footer="true"]');
+        if (viewport.width < 768) {
+          await expect(footer).toBeHidden();
+        } else {
+          await expect(footer).toBeVisible();
+        }
         await expect(
           page.getByText(
             "登录后可浏览结构化提示词标签，选择并复制用于 NovelAI 和 ComfyUI 图像生成。",
@@ -914,6 +920,7 @@ test.describe("task 31: mobile prompt codex", () => {
         baseURL,
       }) => {
         await openPromptBrowser(page, context, baseURL);
+        await expect(page.locator('[data-site-footer="true"]')).toBeHidden();
 
         const tocButton = tocTrigger(page);
         const search = searchInput(page);
@@ -2278,6 +2285,12 @@ test.describe("task 31: mobile prompt codex", () => {
         }
         await expect(errorText).toBeVisible();
         expect(indexRequestCount).toBe(1);
+        const footer = page.locator('[data-site-footer="true"]');
+        if (viewport.width < 768) {
+          await expect(footer).toBeHidden();
+        } else {
+          await expect(footer).toBeVisible();
+        }
         await expectNoPageOverflow(page);
 
         const retryButton = page
@@ -2312,6 +2325,12 @@ test.describe("task 31: mobile prompt codex", () => {
       const search = searchInput(page);
       await expect(search).toBeVisible();
       await expectFocused(search);
+      await page.keyboard.press("Shift+Tab");
+      await expectFocused(settingsTrigger(page));
+      await page.keyboard.press("Shift+Tab");
+      await expectFocused(searchToggle(page));
+      await page.keyboard.press("Shift+Tab");
+      await expectFocused(codexCombobox(page));
       await page.keyboard.press("Shift+Tab");
       const tocButton = tocTrigger(page);
       await expectFocused(tocButton);
@@ -2489,6 +2508,7 @@ test.describe("task 31: mobile prompt codex", () => {
       }) => {
         await context.grantPermissions(["clipboard-read", "clipboard-write"]);
         await openPromptBrowser(page, context, baseURL, { locale: "zh" });
+        await expect(page.locator('[data-site-footer="true"]')).toBeVisible();
 
         await expectNoPageOverflow(page);
         const toolbar = promptToolbar(page);

@@ -38,6 +38,7 @@
 | run 网格列可见性        | `run-grid-visibility.ts`  | `VisibleRunGridXColumn` / `VisibleRunGridColumns`;解析可见 X 列与允许的原始索引 |
 | run 媒体授权 token       | `run-media-grant.ts`      | `server-only` + `node:crypto`;`ViewerVariant` / `RunMediaGrantClaims`;HMAC 签发 + `timingSafeEqual` 校验,服务 `access` route |
 | 主题常量与解析          | `theme.ts`                | `THEME_STORAGE_KEY` / `THEME_COOKIE_NAME` / `THEME_COOKIE_MAX_AGE`;明暗色 oklch 值;`parseThemePreference()` / `ThemePreference` |
+| 移动视口共享断点        | `mobile-viewport.ts`      | `MOBILE_VIEWPORT_MAX_WIDTH=767` 与统一 media query；供移动提示、Header 与详情宽度桶复用 |
 | 画师串收藏数据层        | `style-favorites.ts`      | `StyleKey` / `StyleItem` / `StyleFavoriteEntry` 类型与 guard + `fetchStyleFavorites()` / `upsertStyleFavorite()` / `deleteStyleFavorite()` 薄函数 |
 | 模型对比共享合约        | `style-comparison.ts`     | 目录/详情/slice 类型与 guard、keyset cursor、上限解析、cache URL 与客户端纯函数；目录 `status`/`published_at` 归一化（缺失按已完结），`getVisibleModels()` 只保留已完结评测 |
 | 已发布模型目录缓存      | `style-comparison-server.ts` | `server-only`；查询已发布 run + X columns，`unstable_cache` 5 分钟 |

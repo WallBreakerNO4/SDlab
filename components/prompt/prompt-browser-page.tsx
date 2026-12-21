@@ -468,7 +468,10 @@ export default function PromptBrowserPage() {
   if (!user) {
     return (
       <>
-        <div className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-6">
+        <div
+          data-hide-mobile-footer="true"
+          className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-6"
+        >
           <div className="m-auto flex w-full max-w-md flex-col items-center gap-4 text-center">
             <div className="text-4xl select-none" aria-hidden="true">
               {"📜"}
@@ -492,7 +495,10 @@ export default function PromptBrowserPage() {
 
   if (error) {
     return (
-      <div className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-6">
+      <div
+        data-hide-mobile-footer="true"
+        className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-6"
+      >
         <div className="m-auto flex w-full max-w-md flex-col items-center gap-3 text-center">
           <p className="text-sm text-destructive">{t("loadError")}</p>
           <Button type="button" variant="outline" onClick={handleRetry}>

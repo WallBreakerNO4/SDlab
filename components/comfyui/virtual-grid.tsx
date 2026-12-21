@@ -211,6 +211,8 @@ type ViewerDerivedState = {
 const DEV_IMAGE_DOM_CAP_NOTE = 300;
 const SCROLL_OFFSET_EPSILON = 1;
 const MAX_LOADED_THUMB_KEYS = 500;
+const GALLERY_FOCUSABLE_SELECTOR =
+  'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 // 工具栏展开/收起的目标宽度，对应 toolsPanel 的 w-96 / w-10。
 const TOOLS_WIDTH_OPEN = 384;
@@ -588,14 +590,14 @@ function VirtualGridContent({
 
   const handleOpenFullPrompt = useCallback(
     ({
-      virtualRowIndex,
+      listIndex,
       yIndex,
       cachedRow,
       preloadedYLabel,
       yLabel,
       promptParts,
     }: {
-      virtualRowIndex: number;
+      listIndex: number;
       yIndex: number;
       cachedRow: CachedRow | undefined;
       preloadedYLabel: string;
@@ -603,7 +605,7 @@ function VirtualGridContent({
       promptParts: RunGridYPromptParts | undefined;
     }) => {
       setFullPromptTarget({
-        lineNumber: virtualRowIndex + 1,
+        lineNumber: listIndex + 1,
         legacyPrompt: resolveLegacyRowLabel({
           cachedRow,
           preloadedYLabel,
@@ -1879,6 +1881,48 @@ function VirtualGridContent({
         return;
       }
 
+      if (e.key === "Tab" && !e.shiftKey && isNarrow && isGalleryMode) {
+        const scrollElement = scrollElementRef.current;
+        const activeElement =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        if (scrollElement && activeElement && scrollElement.contains(activeElement)) {
+          const focusableElements = Array.from(
+            scrollElement.querySelectorAll<HTMLElement>(
+              GALLERY_FOCUSABLE_SELECTOR,
+            ),
+          ).filter(
+            (element) =>
+              element.tabIndex >= 0 &&
+              !element.closest("[inert]") &&
+              element.getClientRects().length > 0,
+          );
+          const activeIndex = focusableElements.indexOf(activeElement);
+          const nextElement =
+            activeIndex >= 0 ? focusableElements[activeIndex + 1] : undefined;
+          const scrollRect = scrollElement.getBoundingClientRect();
+          const nextRect = nextElement?.getBoundingClientRect();
+          const nextIsFullyVisible =
+            nextRect !== undefined &&
+            nextRect.top >= scrollRect.top - 1 &&
+            nextRect.bottom <= scrollRect.bottom + 1 &&
+            nextRect.left >= scrollRect.left - 1 &&
+            nextRect.right <= scrollRect.right + 1;
+          // 自然 DOM 顺序下底栏位于滚动区之后；下一个控件不在完整可视区时
+          // 直接交给底栏，避免屏外按钮把 Tab 依次引向后续虚拟行。
+          if (!nextElement || !nextIsFullyVisible) {
+            const mobileBarButton = scrollElement.parentElement?.querySelector<HTMLButtonElement>(
+              '[data-testid="run-grid-mobile-view-toggle"]',
+            );
+            if (mobileBarButton) {
+              e.preventDefault();
+              mobileBarButton.focus({ preventScroll: true });
+            }
+          }
+        }
+      }
+
       if (document.activeElement === searchInputRef.current) {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -1918,7 +1962,9 @@ function VirtualGridContent({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     goToMatch,
+    isGalleryMode,
     isMobileDrawerOpen,
+    isNarrow,
     openGridToolsForSearch,
     toggleGridTools,
   ]);
@@ -2127,7 +2173,21 @@ function VirtualGridContent({
       preloadedBlurhash: string | null,
     ) => {
       const scrollElement = scrollElementRef.current;
-      viewerEntrySnapshotRef.current = captureSnapshot();
+      const yListIndex = grid.y_indexes.indexOf(yIndex);
+      const capturedSnapshot = captureSnapshot();
+      viewerEntrySnapshotRef.current =
+        yListIndex >= 0
+          ? {
+              ...capturedSnapshot,
+              anchor: {
+                version: 1,
+                yIndex,
+                rowOffsetRatio: capturedSnapshot.anchor?.rowOffsetRatio ?? 0,
+              },
+              yIndex,
+              lineNumber: yListIndex + 1,
+            }
+          : capturedSnapshot;
       viewerEntryScrollRef.current = {
         scrollTop: scrollElement?.scrollTop ?? 0,
         scrollLeft: scrollElement?.scrollLeft ?? 0,
@@ -2135,7 +2195,6 @@ function VirtualGridContent({
       };
       cellDialogFocusOriginRef.current = captureFocus();
       viewerEntryCellRef.current = { xIndex, yIndex };
-      const yListIndex = grid.y_indexes.indexOf(yIndex);
       setViewerCoord({
         xIndex,
         yIndex,
@@ -2794,7 +2853,7 @@ function VirtualGridContent({
         </div>
         ) : (
           <div
-            className="order-1 flex min-h-10 min-w-0 max-w-full shrink-0 items-center gap-1 border-b border-border/50 bg-background/95 px-1.5 py-1"
+            className="flex min-h-10 min-w-0 max-w-full shrink-0 items-center gap-1 border-b border-border/50 bg-background/95 px-1.5 py-1"
             data-testid="run-grid-mobile-toolbar"
           >
             {viewMode === "gallery" && allXColumns.length > 0 ? (
@@ -2914,30 +2973,11 @@ function VirtualGridContent({
           </div>
         )}
 
-        {isNarrow ? (
-          <MobileToolsBar
-            activePanel={mobileDrawerPanel}
-            viewMode={viewMode}
-            onToggleViewMode={() =>
-              handleSelectViewMode(
-                viewMode === "gallery" ? "matrix" : "gallery",
-              )
-            }
-            searchMatchCount={searchMatches.length}
-            hasSearchQuery={searchQuery.trim().length > 0}
-            favoritesCount={favoritePanelRows.length}
-            isAuthenticated={!!user}
-            onOpenPanel={handleOpenMobilePanel}
-            getTriggerRef={getMobileTriggerRef}
-          />
-        ) : null}
-
         <div
           ref={scrollElementRef}
           tabIndex={-1}
           className={cn(
             "relative min-h-0 min-w-0 max-w-full flex-1",
-            isNarrow && "order-2",
             viewMode === "single" || isGalleryMode
               ? "overflow-x-hidden overflow-y-auto"
               : "overflow-auto",
@@ -3071,6 +3111,7 @@ function VirtualGridContent({
                   <div
                     key={virtualRow.key}
                     className="absolute left-0 top-0 w-full min-w-0 max-w-full"
+                    inert={isOverscanRow || undefined}
                     data-testid="run-grid-gallery-row"
                     data-pair-index={pairIndex}
                     style={{
@@ -3105,7 +3146,6 @@ function VirtualGridContent({
                             key={`${virtualRow.key}-${listIndex}`}
                             className="relative min-h-0 min-w-0"
                             tabIndex={-1}
-                            inert={isOverscanRow || undefined}
                             data-testid="run-grid-row"
                             data-row-index={yIndex}
                             data-line-number={listIndex + 1}
@@ -3153,7 +3193,7 @@ function VirtualGridContent({
                                 isRowRetrying={isRowRetrying(yIndex)}
                                 onOpenFullPrompt={() =>
                                   handleOpenFullPrompt({
-                                    virtualRowIndex: listIndex,
+                                    listIndex,
                                     yIndex,
                                     cachedRow,
                                     preloadedYLabel,
@@ -3297,7 +3337,7 @@ function VirtualGridContent({
                           compactHeaderWidth={scrollViewportWidth}
                           onViewFullPrompt={() =>
                             handleOpenFullPrompt({
-                              virtualRowIndex: listIndex,
+                              listIndex,
                               yIndex,
                               cachedRow,
                               preloadedYLabel,
@@ -3468,7 +3508,7 @@ function VirtualGridContent({
                           compact={isCompactMatrix}
                           onViewFullPrompt={() =>
                             handleOpenFullPrompt({
-                              virtualRowIndex: virtualRow.index,
+                              listIndex: virtualRow.index,
                               yIndex,
                               cachedRow,
                               preloadedYLabel,
@@ -3520,6 +3560,24 @@ function VirtualGridContent({
             </div>
           )}
         </div>
+
+        {isNarrow ? (
+          <MobileToolsBar
+            activePanel={mobileDrawerPanel}
+            viewMode={viewMode}
+            onToggleViewMode={() =>
+              handleSelectViewMode(
+                viewMode === "gallery" ? "matrix" : "gallery",
+              )
+            }
+            searchMatchCount={searchMatches.length}
+            hasSearchQuery={searchQuery.trim().length > 0}
+            favoritesCount={favoritePanelRows.length}
+            isAuthenticated={!!user}
+            onOpenPanel={handleOpenMobilePanel}
+            getTriggerRef={getMobileTriggerRef}
+          />
+        ) : null}
 
         <VirtualGridCellDialog
           open={dialogOpen}

@@ -22,6 +22,7 @@
 | 变体源选择 hook          | `use-renderable-variant-source.ts`                        | 公开对象直连；私有对象走 grant 代理 + Cache API + object URL 缓存 |
 | 单元格预览弹窗           | `virtual-grid-cell-dialog.tsx`                            | 复制 prompt / 下载图片 / 翻页 |
 | 单元格/行标签组件        | `virtual-grid-preview-cell.tsx`、`virtual-grid-row-label.tsx` | 预览单元格(`GridImage` + `pickBestVariants`)/ Y 轴行标签（含收藏星标） |
+| 窄屏双列画廊            | `mobile-gallery-card.tsx`、`mobile-gallery-layout.ts` | 双列卡片、Artist 优先单行摘要、画廊/紧凑矩阵尺寸与虚拟行映射 |
 | 工具栏收藏面板           | `grid-favorites-panel.tsx`                                    | 行号升序列出收藏，点击 `scrollToLineNumber()` + hash 同步 |
 | 网格类型与工具           | `virtual-grid-types.ts`、`virtual-grid-utils.ts`          | `ImageVariantSource` / `CachedRow` 等共享类型 + `pickBestVariants()` 等工具 |
 | 收藏模型对比消费者       | `components/favorites/`                                   | 复用 `GridImage`、变体选择与 row payload 标准化；见其 `AGENTS.md` |
@@ -32,7 +33,9 @@
 - 图片源：公开对象统一走 `publicObjectUrl()`；私有对象用 `privateObjectProxyUrl(key, grant)` 访问 `/api/private-object`，不存在客户端签名 URL 链路。
 - Blurhash：图片未加载时展示 blurhash canvas 占位；加载完成后平滑切换到真实图片。
 - 数据流：`use-virtual-grid-rows.ts` 按可见行直接拉取 `view/v2/{release_id}/rows/{viewer_variant}/{y}.json`；row item 携带 `thumb` / `display` variants，弹窗再通过 `useRenderableVariantSource()` 按需解析 display 图片。
-- Mixer bootstrap 的可选 `y_prompt_parts` 按 `yIndex` 提供 Artist/Common Prompt；首列对存在的部分分别渲染与复制，两者都存在时上下分区，搜索同一行只计一次匹配。
+- Mixer bootstrap 的可选 `y_prompt_parts` 按 `yIndex` 提供 Artist/Common Prompt；宽屏 matrix 首列对存在的部分保持上下分区分别渲染与复制，搜索同一行只计一次匹配；窄屏双列画廊卡片与行头置顶紧凑矩阵行头展示 Artist 优先的单行摘要，分区渲染与分别复制由 `ArtistPromptDialog` / 全屏查看器信息抽屉承载。
+- 窄屏视图：`gallery` 为默认双列画廊，`matrix` 为行头置顶紧凑矩阵；旧偏好 `single` 在 narrow 桶迁移为 `gallery`，wide 桶仍保留桌面 `single` / `matrix`。
+- 移动端触控：卡片、行头与场景条采用 24–36px 紧凑控件，底部 `MobileToolsBar` 主操作保持 44px 热区；非可视 overscan 虚拟行必须 `inert`，DOM 顺序与视觉顺序一致。
 - 私有图缓存：`use-renderable-variant-source.ts` 的模块级 object URL cache 用于跨 cell 重挂载复用，hook cleanup 不单独 revoke；所有权在 `VirtualGrid`，由其卸载时调用 `clearPrivateObjectUrlCache()` 统一释放。
 - 私有对象边缘缓存：`/api/private-object` 必须先验证 grant 与对象 key，再查询共享 cache；cache URL 去掉 grant 但保留 key。组件只负责携带 grant，不得直接构造去 grant URL 或在授权前读取 cache。
 - 工具栏布局：展开/收起前保存滚动锚点，并用 `setScrollViewportWidthImmediate()` 立即提交目标宽度；不要只等 `ResizeObserver` debounce。

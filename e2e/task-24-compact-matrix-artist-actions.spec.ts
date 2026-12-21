@@ -1902,6 +1902,11 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await assertNoPageHorizontalOverflow(page);
       await descToggle.tap();
       await expect(descToggle).toHaveAttribute("aria-expanded", "false");
+      await descToggle.focus();
+      await page.keyboard.press("Enter");
+      await expect(descToggle).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Space");
+      await expect(descToggle).toHaveAttribute("aria-expanded", "false");
 
       const homepage = sheet.getByTestId("model-detail-homepage-link");
       const huggingface = sheet.getByTestId("model-detail-huggingface-link");
@@ -3580,6 +3585,7 @@ test.describe("task 24: 移动端双列画廊与行头置顶矩阵核心验收",
       "data-hide-mobile-footer",
       "true",
     );
+    await expect(page.locator('[data-site-footer="true"]')).toBeHidden();
 
     const header = page.getByTestId("model-detail-header");
     await expect(header).toBeVisible();
@@ -3627,6 +3633,24 @@ test.describe("task 24: 移动端双列画廊与行头置顶矩阵核心验收",
     const galleryCards = await collectVisibleGalleryCards();
     expect(new Set(galleryCards.map((card) => card.left)).size).toBeGreaterThanOrEqual(2);
     expect(new Set(galleryCards.map((card) => card.top)).size).toBeGreaterThanOrEqual(2);
+    const overscanInertState = await page.evaluate(() => {
+      const scroll = document.querySelector('[data-testid="run-grid-scroll"]');
+      if (!scroll) return { mounted: 0, withoutInert: 0 };
+      const scrollRect = scroll.getBoundingClientRect();
+      const overscanRows = Array.from(
+        document.querySelectorAll('[data-testid="run-grid-gallery-row"]'),
+      ).filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom <= scrollRect.top || rect.top >= scrollRect.bottom;
+      });
+      return {
+        mounted: overscanRows.length,
+        withoutInert: overscanRows.filter((row) => !row.hasAttribute("inert"))
+          .length,
+      };
+    });
+    expect(overscanInertState.mounted).toBeGreaterThan(0);
+    expect(overscanInertState.withoutInert).toBe(0);
     await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
     await expect(page.getByTestId("run-grid-image").first()).toHaveClass(
       /opacity-100/,
@@ -3737,6 +3761,7 @@ test.describe("task 24: 移动端双列画廊与行头置顶矩阵核心验收",
       await gotoModel(page, runDir, "zh");
       await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "wide");
+      await expect(page.locator('[data-site-footer="true"]')).toBeVisible();
 
       const header = page.getByTestId("model-detail-header");
       await expect(header).toBeVisible();

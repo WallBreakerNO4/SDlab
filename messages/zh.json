@@ -374,7 +374,6 @@
     ,"mobilePairSwapModels": "互换两个对比模型"
     ,"mobilePairNeedTwoModels": "至少需要 2 个已完结评测才能进行双模型并排对比。"
     ,"mobileOpenImageWithModel": "打开全屏查看：{label}（{model}）"
-    ,"mobileMatrixScrollHint": "可左右滑动查看全部已完结评测"
     ,"syncModeHelpClose": "关闭帮助说明"
   }
   ,"imageViewer": {

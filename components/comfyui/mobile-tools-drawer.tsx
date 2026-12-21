@@ -316,20 +316,14 @@ export function MobileToolsDrawer({
     onSubmitJumpLine(lineNumber);
   };
 
-  const renderSceneList = (options?: { compact?: boolean }) => {
-    const compact = options?.compact ?? false;
+  const renderSceneList = () => {
     if (allXColumns.length === 0) {
       return (
         <p className="p-3 text-xs text-muted-foreground">{t("noResults")}</p>
       );
     }
     return (
-      <ul
-        className={cn(
-          "flex min-w-0 flex-col gap-1",
-          compact ? "p-2" : "p-2",
-        )}
-      >
+      <ul className="flex min-w-0 flex-col gap-1 p-2">
         {allXColumns.map((col) => {
           const isActive = col.originalIndex === activeXIndex;
           return (

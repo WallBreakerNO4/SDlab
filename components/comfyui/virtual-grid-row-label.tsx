@@ -12,7 +12,10 @@ import { cn } from "@/lib/utils";
 
 import type { CachedRow, RunGridYPromptParts } from "./virtual-grid-types";
 import type { VirtualGridViewMode } from "./use-virtual-grid-layout";
-import { normalizePromptPart } from "./virtual-grid-utils";
+import {
+  normalizePromptPart,
+  resolvePromptSummary,
+} from "./virtual-grid-utils";
 
 export type PromptPartKind = "artist" | "common";
 
@@ -450,24 +453,20 @@ export function VirtualGridRowLabel({
     Boolean(onViewFullPrompt) && (hasPromptParts || hasValidLegacy);
 
   if (isCompactMatrix) {
-    const compactSummary = artist ?? commonPrompt ?? legacyLabel;
-    const hasCompactSummary =
-      compactSummary.trim().length > 0 && compactSummary.trim() !== "-";
-    const compactCopyAction = artist
-      ? {
-          value: artist,
-          kind: "artist" as const,
-          label: t("copyArtist"),
-        }
-      : commonPrompt
-        ? {
-            value: commonPrompt,
-            kind: "common" as const,
-            label: t("copyCommonPrompt"),
-          }
-        : legacyLabel.trim().length > 0 && legacyLabel.trim() !== "-"
-          ? { value: legacyLabel, kind: null, label: t("copyPrompt") }
-          : null;
+    const {
+      summary: compactSummary,
+      hasSummary: hasCompactSummary,
+      copyAction: compactCopyAction,
+    } = resolvePromptSummary({
+      artist,
+      commonPrompt,
+      legacyLabel,
+      labels: {
+        copyArtist: t("copyArtist"),
+        copyCommonPrompt: t("copyCommonPrompt"),
+        copyPrompt: t("copyPrompt"),
+      },
+    });
 
     return (
       <div

@@ -1517,6 +1517,61 @@ test.describe("task 26: 关闭恢复（宽屏与横竖屏旋转）", () => {
     expect(url.searchParams.get("scene")).toBe("2");
     expect(url.hash).toBe("#21");
   });
+
+  test("从双列画廊右侧 #22 打开查看器，旋转后关闭仍精确恢复 #22", async ({
+    page,
+  }) => {
+    test.slow();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installModelViewMock(page, {
+      xColumns: FOUR_SCENES,
+      rowCount: 40,
+      buildImageBody: buildSceneSvg,
+    });
+    await gotoModelDetail(page, "zh", "?scene=2#22");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+    await waitForVisibleRowIncluding(page, 21);
+
+    const targetRow = page.locator(
+      '[data-testid="run-grid-row"][data-row-index="21"][data-line-number="22"]',
+    );
+    await expect(targetRow).toBeVisible();
+    await expect(targetRow.getByTestId("run-grid-gallery-line-number")).toHaveText(
+      "#22",
+    );
+    await cellOpenButton(page, 21).click();
+    await expect(cellDialog(page)).toBeVisible();
+    await expectViewerCell(page, {
+      xIndex: 2,
+      yIndex: 21,
+      sceneIndex: 2,
+      sceneCount: FOUR_SCENES.length,
+      sceneLabel: "晨雾森林",
+      artistLine: 22,
+      artistCount: 40,
+    });
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(cellDialog(page)).toBeVisible();
+    await page.getByTestId("viewer-close-btn").click();
+    await expect(cellDialog(page)).toBeHidden();
+
+    await expect
+      .poll(
+        async () => {
+          const range = await getVisibleRowRange(page);
+          if (!range || range.min === null || range.max === null) return false;
+          return range.min <= 21 && range.max >= 21;
+        },
+        { timeout: 10_000, message: "右侧卡片旋转关闭后应恢复 #22，而非 pair 左侧 #21" },
+      )
+      .toBe(true);
+    expect(new URL(page.url()).hash).toBe("#22");
+    await expectTriggerFocusRestored(page, 21, 2);
+    await expect(
+      page.locator('[data-testid="run-grid-row"][data-row-index="21"]'),
+    ).toBeVisible();
+  });
 });
 
 test.describe("task 26: 锁定态与按需加载守卫", () => {

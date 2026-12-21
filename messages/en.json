@@ -374,7 +374,6 @@
     ,"mobilePairSwapModels": "Swap compared models"
     ,"mobilePairNeedTwoModels": "At least 2 completed evaluations are needed for side-by-side comparison."
     ,"mobileOpenImageWithModel": "Open fullscreen image: {label} ({model})"
-    ,"mobileMatrixScrollHint": "Swipe horizontally to browse all completed evaluations"
     ,"syncModeHelpClose": "Close help"
   }
   ,"imageViewer": {

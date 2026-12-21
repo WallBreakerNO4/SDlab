@@ -1,7 +1,8 @@
 import * as React from "react"
 
-const MOBILE_BREAKPOINT = 768
-const MOBILE_QUERY = `(max-width: ${MOBILE_BREAKPOINT - 1}px)`
+import { MOBILE_VIEWPORT_MEDIA_QUERY } from "@/lib/mobile-viewport"
+
+const MOBILE_QUERY = MOBILE_VIEWPORT_MEDIA_QUERY
 
 function subscribe(callback: () => void) {
   const mql = window.matchMedia(MOBILE_QUERY)

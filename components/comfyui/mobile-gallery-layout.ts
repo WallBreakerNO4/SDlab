@@ -2,6 +2,7 @@ export const GALLERY_COLUMN_COUNT = 2;
 // 双列画廊横向固定开销：px-1 左右 8px + gap-1 4px。
 export const GALLERY_HORIZONTAL_OVERHEAD_PX = 12;
 export const GALLERY_INFO_BAR_HEIGHT = 28;
+// 每行纵向固定开销：卡片上下边框 2px + 行容器 py-0.5 共 4px。
 export const GALLERY_ROW_CHROME_HEIGHT = 6;
 export const GALLERY_PREVIEW_MIN_HEIGHT = 140;
 export const GALLERY_PREVIEW_MAX_HEIGHT = 275;

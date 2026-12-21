@@ -82,7 +82,7 @@ export function MobileToolsBar({
     <nav
       aria-label={t("mobileBarLabel")}
       data-testid="run-grid-mobile-bar"
-      className="order-3 shrink-0 border-t border-border/50 bg-background/95 px-1.5 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+      className="shrink-0 border-t border-border/50 bg-background/95 px-1.5 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
     >
       <div className="grid min-w-0 grid-cols-4 gap-1">
         <button

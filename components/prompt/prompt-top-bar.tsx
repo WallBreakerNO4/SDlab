@@ -156,6 +156,59 @@ export function PromptTopBar({
           </h1>
         </div>
 
+        <Select value={currentFileId} onValueChange={onFileChange}>
+          <SelectTrigger className="order-2 h-[44px]! min-w-0 flex-1 px-2 text-xs md:order-4 md:h-8! md:w-32 md:flex-none lg:w-36 xl:w-44">
+            <SelectValue
+              placeholder={t("fileLabel")}
+              className="truncate"
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {files.map((f) => (
+              <SelectItem key={f.id} value={f.id} className="text-xs">
+                {f.title}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          data-prompt-search-toggle
+          data-testid="prompt-mobile-search-toggle"
+          className="order-3 h-11 w-11 shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+          aria-label={
+            mobileSearchVisible ? t("closeSearch") : t("openSearch")
+          }
+          title={mobileSearchVisible ? t("closeSearch") : t("openSearch")}
+          aria-expanded={mobileSearchVisible}
+          onClick={() => {
+            if (mobileSearchVisible) {
+              setMobileSearchOpen(false)
+              if (filterQuery) onFilterChange("")
+            } else {
+              setMobileSearchOpen(true)
+            }
+          }}
+        >
+          <Search className="h-5 w-5" />
+        </Button>
+
+        <Button
+          ref={settingsButtonRef}
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="order-4 h-11 w-11 shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+          aria-label={t("openSettings")}
+          title={t("openSettings")}
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings2 className="h-5 w-5" />
+        </Button>
+
         <div
           className={cn(
             "order-5 min-w-0 md:contents",
@@ -184,7 +237,7 @@ export function PromptTopBar({
                 variant="ghost"
                 size="icon"
                 className="absolute right-0 top-0 h-11 w-11 focus-visible:ring-2 focus-visible:ring-ring md:right-0.5 md:top-1/2 md:h-6 md:w-6 md:-translate-y-1/2"
-                title={t("clearSearch")}
+                title={t("clearAndCollapseSearch")}
                 onClick={() => {
                   setMobileSearchOpen(false)
                   onFilterChange("")
@@ -245,59 +298,6 @@ export function PromptTopBar({
             ) : null}
           </div>
         </div>
-
-        <Select value={currentFileId} onValueChange={onFileChange}>
-          <SelectTrigger className="order-2 h-[44px]! min-w-0 flex-1 px-2 text-xs md:order-4 md:h-8! md:w-32 md:flex-none lg:w-36 xl:w-44">
-            <SelectValue
-              placeholder={t("fileLabel")}
-              className="truncate"
-            />
-          </SelectTrigger>
-          <SelectContent>
-            {files.map((f) => (
-              <SelectItem key={f.id} value={f.id} className="text-xs">
-                {f.title}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          data-prompt-search-toggle
-          data-testid="prompt-mobile-search-toggle"
-          className="order-3 h-11 w-11 shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:hidden"
-          aria-label={
-            mobileSearchVisible ? t("closeSearch") : t("openSearch")
-          }
-          title={mobileSearchVisible ? t("closeSearch") : t("openSearch")}
-          aria-expanded={mobileSearchVisible}
-          onClick={() => {
-            if (mobileSearchVisible) {
-              setMobileSearchOpen(false)
-              if (filterQuery) onFilterChange("")
-            } else {
-              setMobileSearchOpen(true)
-            }
-          }}
-        >
-          <Search className="h-5 w-5" />
-        </Button>
-
-        <Button
-          ref={settingsButtonRef}
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="order-4 h-11 w-11 shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:hidden"
-          aria-label={t("openSettings")}
-          title={t("openSettings")}
-          onClick={() => setSettingsOpen(true)}
-        >
-          <Settings2 className="h-5 w-5" />
-        </Button>
       </div>
 
       {/* Desktop-only controls / flattened into desktop flex row */}

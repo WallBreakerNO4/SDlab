@@ -6,11 +6,14 @@ import {
   markMobileDesktopNoticeShown,
   shouldShowMobileDesktopNotice,
 } from "../lib/mobile-desktop-notice";
+import {
+  MOBILE_VIEWPORT_MAX_WIDTH,
+  MOBILE_VIEWPORT_MEDIA_QUERY,
+} from "../lib/mobile-viewport";
 
 function createMemoryStorage() {
   const store = new Map<string, string>();
   return {
-    store,
     storage: {
       getItem(key: string) {
         return store.get(key) ?? null;
@@ -21,6 +24,11 @@ function createMemoryStorage() {
     },
   };
 }
+
+test("mobile viewport breakpoint is shared at 767px", () => {
+  assert.equal(MOBILE_VIEWPORT_MAX_WIDTH, 767);
+  assert.equal(MOBILE_VIEWPORT_MEDIA_QUERY, "(max-width: 767px)");
+});
 
 test("mobile desktop notice session storage key is versioned", () => {
   assert.equal(

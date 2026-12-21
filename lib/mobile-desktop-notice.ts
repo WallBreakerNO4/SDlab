@@ -1,7 +1,9 @@
+import { MOBILE_VIEWPORT_MEDIA_QUERY } from "./mobile-viewport";
+
 export const MOBILE_DESKTOP_NOTICE_STORAGE_KEY =
   "sd-style-lab:mobile-desktop-notice-shown:v1";
 
-export const MOBILE_DESKTOP_NOTICE_MEDIA_QUERY = "(max-width: 767px)";
+export const MOBILE_DESKTOP_NOTICE_MEDIA_QUERY = MOBILE_VIEWPORT_MEDIA_QUERY;
 
 export const MOBILE_DESKTOP_NOTICE_TOAST_ID = "mobile-desktop-notice";
 

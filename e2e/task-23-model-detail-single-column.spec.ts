@@ -535,6 +535,37 @@ async function expectActiveHasFocusVisible(page: Page) {
 }
 
 test.describe("task 23: model detail single-column view", () => {
+  test("720–767px 视口保持窄屏双列画廊，768px 平板切换宽屏矩阵", async ({
+    page,
+  }) => {
+    await installModelViewMock(page, DEFAULT_MOCK_OPTIONS);
+    await page.setViewportSize({ width: 740, height: 800 });
+    await gotoModelDetail(page);
+
+    await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+    await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
+    await expect(page.getByTestId("run-grid-mobile-bar")).toBeVisible();
+    await expect(page.getByTestId("model-detail-info-trigger")).toBeVisible();
+    await expect(page.getByTestId("run-grid-view-matrix")).toHaveCount(0);
+
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "wide", {
+      timeout: 5_000,
+    });
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+    await expect(page.getByTestId("run-grid-mobile-bar")).toHaveCount(0);
+    await expect(page.getByTestId("model-detail-info-trigger")).toHaveCount(0);
+    await expect(page.getByTestId("run-grid-corner")).toBeVisible();
+
+    await page.setViewportSize({ width: 740, height: 800 });
+    await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
+      timeout: 5_000,
+    });
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+    await expect(page.getByTestId("run-grid-mobile-bar")).toBeVisible();
+  });
+
   test("容器宽度响应：窄视口默认双列画廊，宽视口默认矩阵，容器宽度变化不依赖 UA", async ({
     page,
   }) => {
@@ -559,7 +590,7 @@ test.describe("task 23: model detail single-column view", () => {
       await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "wide");
     }
 
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 1280, height: 800 });
     await gotoModelDetail(page);
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
 

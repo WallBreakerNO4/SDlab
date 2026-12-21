@@ -10,12 +10,13 @@ import {
 } from "react";
 import type { SavedScrollAnchor } from "@/components/comfyui/virtual-grid-types";
 import type { FocusOriginHandle } from "@/components/comfyui/use-grid-focus-restore";
+import { useIsMobile } from "@/hooks/use-mobile";
 
 export const MODEL_DETAIL_VIEW_PREFS_STORAGE_KEY =
   "sd-style-lab:model-detail-view:v1";
 
 /**
- * 容器内容宽度（px）断点：< 720 视为窄屏（默认双列画廊），>= 720 视为宽屏矩阵。
+ * 窄屏同时由容器与视口决定：容器 < 720 或移动视口 <= 767 均为 narrow。
  * 768px 平板竖屏扣除 <main class="md:p-2"> 左右各 8px 后仍为 752px，落在宽屏桶。
  */
 export const MODEL_DETAIL_CONTAINER_BREAKPOINT = 720;
@@ -68,8 +69,13 @@ export function normalizeViewModeForBucket(
   return mode === "gallery" ? "single" : mode;
 }
 
-export function classifyContainerWidth(width: number): ContainerWidthBucket {
-  return width < MODEL_DETAIL_CONTAINER_BREAKPOINT ? "narrow" : "wide";
+export function classifyContainerWidth(
+  width: number,
+  isMobileViewport = false,
+): ContainerWidthBucket {
+  return width < MODEL_DETAIL_CONTAINER_BREAKPOINT || isMobileViewport
+    ? "narrow"
+    : "wide";
 }
 
 export function getDefaultViewModeForBucket(
@@ -242,9 +248,11 @@ export function useModelDetailViewController({
   });
   const [rawActiveXIndex, setRawActiveXIndex] = useState(0);
   const [wideToolsLegacyFallback, setWideToolsLegacyFallback] = useState(false);
+  const isMobileViewport = useIsMobile();
+  const [widthBucket, setWidthBucket] = useState<ContainerWidthBucket>(() =>
+    isMobileViewport ? "narrow" : "wide",
+  );
 
-  const widthBucket: ContainerWidthBucket =
-    containerWidth !== null ? classifyContainerWidth(containerWidth) : "wide";
   const isNarrow = widthBucket === "narrow";
   const viewMode: ModelDetailViewMode = resolveStoredViewModeForBucket(
     prefs,
@@ -256,6 +264,7 @@ export function useModelDetailViewController({
   const prefsRef = useRef(prefs);
   const widthBucketRef = useRef(widthBucket);
   const viewModeRef = useRef(viewMode);
+  const isMobileViewportRef = useRef(isMobileViewport);
   const wideToolsLegacyFallbackRef = useRef(wideToolsLegacyFallback);
   const onBeforeWidthBucketChangeRef = useRef(onBeforeWidthBucketChange);
 
@@ -265,6 +274,7 @@ export function useModelDetailViewController({
     prefsRef.current = prefs;
     widthBucketRef.current = widthBucket;
     viewModeRef.current = viewMode;
+    isMobileViewportRef.current = isMobileViewport;
     wideToolsLegacyFallbackRef.current = wideToolsLegacyFallback;
     onBeforeWidthBucketChangeRef.current = onBeforeWidthBucketChange;
   });
@@ -276,28 +286,32 @@ export function useModelDetailViewController({
     if (!Number.isFinite(nextWidth)) return;
 
     const prevWidth = containerWidthRef.current;
+    const nextBucket = classifyContainerWidth(
+      nextWidth,
+      isMobileViewportRef.current,
+    );
+    const bucketChanged = nextBucket !== widthBucketRef.current;
     if (
+      !bucketChanged &&
       prevWidth !== null &&
-      classifyContainerWidth(prevWidth) === classifyContainerWidth(nextWidth) &&
       Math.abs(nextWidth - prevWidth) < 1
     ) {
       return;
     }
 
-    if (hydratedRef.current) {
-      const nextBucket = classifyContainerWidth(nextWidth);
-      if (nextBucket !== widthBucketRef.current) {
-        const prevBucket = widthBucketRef.current;
-        const prevMode = viewModeRef.current;
-        const nextMode = resolveStoredViewModeForBucket(
-          prefsRef.current,
-          nextBucket,
-        );
-        const nextToolsOpen =
-          nextBucket === "narrow"
-            ? (prefsRef.current.narrowToolsOpen ?? false)
-            : (prefsRef.current.wideToolsOpen ??
-              wideToolsLegacyFallbackRef.current);
+    if (bucketChanged) {
+      const prevBucket = widthBucketRef.current;
+      const prevMode = viewModeRef.current;
+      const nextMode = resolveStoredViewModeForBucket(
+        prefsRef.current,
+        nextBucket,
+      );
+      const nextToolsOpen =
+        nextBucket === "narrow"
+          ? (prefsRef.current.narrowToolsOpen ?? false)
+          : (prefsRef.current.wideToolsOpen ??
+            wideToolsLegacyFallbackRef.current);
+      if (hydratedRef.current) {
         onBeforeWidthBucketChangeRef.current?.({
           prevBucket,
           nextBucket,
@@ -306,13 +320,14 @@ export function useModelDetailViewController({
           nextToolsOpen,
           nextContainerWidth: nextWidth,
         });
-        widthBucketRef.current = nextBucket;
-        viewModeRef.current = nextMode;
       }
+      widthBucketRef.current = nextBucket;
+      viewModeRef.current = nextMode;
     }
 
     containerWidthRef.current = nextWidth;
     setContainerWidth(nextWidth);
+    setWidthBucket(nextBucket);
   }, [containerRef]);
 
   useIsomorphicLayoutEffect(() => {
@@ -326,6 +341,11 @@ export function useModelDetailViewController({
     hydratedRef.current = true;
     setHydrated(true);
   }, [measureContainer]);
+
+  useIsomorphicLayoutEffect(() => {
+    // 视口跨断点时容器宽度可能不变，也要重新判定宽度桶。
+    measureContainer();
+  }, [isMobileViewport, measureContainer]);
 
   useEffect(() => {
     const el = containerRef.current;
