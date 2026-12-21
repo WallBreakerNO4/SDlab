@@ -37,6 +37,7 @@ import {
   wrapSlideIndex,
   type ComparisonBlurhashLookup,
 } from "./comparison-matrix-utils";
+import { getMobileBrowseModeLabel } from "./comparison-sync-controls";
 import {
   FAVORITES_MOBILE_MODE_ITEMS,
   buildFavoriteModelJumpHref,
@@ -234,7 +235,7 @@ export function MobileSingleModelFavorites({
             data-testid="favorites-mobile-mode-bar"
             role="group"
             aria-label={t("mobileBrowseModeLabel")}
-            className="mt-3 flex min-w-0 max-w-full items-center gap-2 overflow-x-auto"
+            className="mt-3 flex min-w-0 max-w-full flex-wrap items-center gap-2"
           >
             {(
               FAVORITES_MOBILE_MODE_ITEMS as readonly FavoritesMobileModeItem[]
@@ -254,7 +255,7 @@ export function MobileSingleModelFavorites({
                   }
                   onClick={() => onBrowseModeChange?.(mode)}
                 >
-                  {mode === "single" ? t("mobileSingleModelMode") : mode}
+                  {getMobileBrowseModeLabel(t, mode)}
                 </Button>
               );
             })}

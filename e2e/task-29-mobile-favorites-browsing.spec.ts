@@ -2318,7 +2318,9 @@ test.describe("task 29: bilingual, viewports, accessibility, zoom and desktop re
           await expect(jumpLink).toBeVisible({ timeout: 10_000 });
           const singleMode = page
             .getByTestId("favorites-mobile-mode-bar")
-            .getByRole("button");
+            .getByRole("button", {
+              name: locale === "zh" ? "单模型浏览" : "Single model",
+            });
           const modelMenu = page.getByTestId(
             "favorites-mobile-model-menu-trigger",
           );
