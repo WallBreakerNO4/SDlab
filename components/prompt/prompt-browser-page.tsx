@@ -61,6 +61,7 @@ export default function PromptBrowserPage() {
   const { model } = useModel()
   const t = useTranslations("prompts")
   const { user } = useAuth()
+  const userId = user?.id ?? null
   const [loginDialogOpen, setLoginDialogOpen] = useState(false)
 
   const [fileIndex, setFileIndex] = useState<FileIndex | null>(null)
@@ -68,7 +69,8 @@ export default function PromptBrowserPage() {
   const [fileData, setFileData] = useState<FileData | null>(null)
   const [activeSection, setActiveSection] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState(false)
+  const [reloadToken, setReloadToken] = useState(0)
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget | null>(null)
   const [fileExpandedMap, setFileExpandedMap] = useState<FileExpandedMap>(() => loadExpandedMap())
 
@@ -81,14 +83,31 @@ export default function PromptBrowserPage() {
   const [activeMatchIndex, setActiveMatchIndex] = useState(-1)
   const [highlightEntryId, setHighlightEntryId] = useState<string | null>(null)
 
+  const [tocMobileOpen, setTocMobileOpen] = useState(false)
+  const tocButtonRef = useRef<HTMLButtonElement>(null)
+
   const loadedFileIdRef = useRef<string>("")
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const debouncedQueryRef = useRef("")
 
   // --- 加载索引 ---
   useEffect(() => {
+    if (!userId) {
+      loadedFileIdRef.current = ""
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset stale data when signing out
+      setFileIndex(null)
+      setFileData(null)
+      setCurrentFileId("")
+      setError(false)
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setError(false)
+    setLoading(true)
     loadIndex()
       .then((idx) => {
+        if (cancelled) return
         setFileIndex(idx)
         const urlFile = searchParams.get("file")
         const initialFile =
@@ -96,24 +115,38 @@ export default function PromptBrowserPage() {
             ? urlFile
             : idx.files[0]?.id || ""
         setCurrentFileId(initialFile)
+        if (!initialFile || loadedFileIdRef.current === initialFile) {
+          setLoading(false)
+        }
       })
-      .catch((e) => {
-        setError("加载索引失败: " + e.message)
+      .catch(() => {
+        if (cancelled) return
+        setError(true)
         setLoading(false)
       })
+    return () => {
+      cancelled = true
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [reloadToken, userId])
 
   // --- 加载文件数据（含滚动恢复 + 默认展开 key 初始化） ---
   useEffect(() => {
-    if (!currentFileId) return
-    if (loadedFileIdRef.current === currentFileId) return
+    if (!userId || !currentFileId) return
+    if (loadedFileIdRef.current === currentFileId) {
+      setLoading(false)
+      return
+    }
 
+    let cancelled = false
     loadedFileIdRef.current = currentFileId
     setLoading(true)
+    setError(false)
     loadFileData(currentFileId)
       .then((data) => {
+        if (cancelled) return
         setFileData(data)
+        setError(false)
         // 恢复滚动位置
         const savedEntryId = getScrollPosition(currentFileId)
         if (savedEntryId) {
@@ -129,11 +162,16 @@ export default function PromptBrowserPage() {
         })
         setLoading(false)
       })
-      .catch((e) => {
-        setError("加载文件失败: " + e.message)
+      .catch(() => {
+        if (cancelled) return
+        loadedFileIdRef.current = ""
+        setError(true)
         setLoading(false)
       })
-  }, [currentFileId])
+    return () => {
+      cancelled = true
+    }
+  }, [currentFileId, reloadToken, userId])
 
   // --- 同步 URL ---
   useEffect(() => {
@@ -146,6 +184,13 @@ export default function PromptBrowserPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentFileId])
+
+  const handleRetry = useCallback(() => {
+    setError(false)
+    setLoading(true)
+    loadedFileIdRef.current = ""
+    setReloadToken((value) => value + 1)
+  }, [])
 
   const handleTopEntryChange = useCallback(
     (entryId: string) => {
@@ -196,6 +241,7 @@ export default function PromptBrowserPage() {
   const handleFileChange = useCallback((fileId: string) => {
     setCurrentFileId(fileId)
     setFileData(null)
+    setLoading(true)
   }, [])
 
   const handleSectionClick = useCallback(
@@ -353,6 +399,8 @@ export default function PromptBrowserPage() {
   // Ctrl+F / / 快捷键聚焦搜索框，Enter 导航匹配
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+
       const searchInput = document.querySelector<HTMLInputElement>(
         "[data-prompt-search-input]",
       )
@@ -366,8 +414,16 @@ export default function PromptBrowserPage() {
       }
 
       if (e.key === "/" || (e.ctrlKey && e.key.toLowerCase() === "f")) {
-        const tag = (e.target as HTMLElement)?.tagName?.toLowerCase()
-        if (tag === "input" || tag === "textarea" || tag === "select") return
+        const target = e.target as HTMLElement | null
+        const tag = target?.tagName?.toLowerCase()
+        if (
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          target?.isContentEditable
+        ) {
+          return
+        }
         e.preventDefault()
         searchInput?.focus()
         searchInput?.select()
@@ -403,16 +459,16 @@ export default function PromptBrowserPage() {
   if (!user) {
     return (
       <>
-        <div className="flex min-h-svh items-center justify-center">
-          <div className="flex flex-col items-center gap-4 text-center max-w-sm px-4">
+        <div className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-6">
+          <div className="m-auto flex w-full max-w-md flex-col items-center gap-4 text-center">
             <div className="text-4xl select-none" aria-hidden="true">
               {"📜"}
             </div>
             <h2 className="text-lg font-semibold">{t("loginGateTitle")}</h2>
-            <p className="text-sm text-muted-foreground text-balance">
+            <p className="text-balance text-sm text-muted-foreground">
               {t("loginGateDescription")}
             </p>
-            <Button onClick={() => setLoginDialogOpen(true)}>
+            <Button type="button" onClick={() => setLoginDialogOpen(true)}>
               {t("loginGateButton")}
             </Button>
           </div>
@@ -427,9 +483,12 @@ export default function PromptBrowserPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-svh items-center justify-center">
-        <div className="text-center">
-          <p className="text-sm text-destructive">{error}</p>
+      <div className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-6">
+        <div className="m-auto flex w-full max-w-md flex-col items-center gap-3 text-center">
+          <p className="text-sm text-destructive">{t("loadError")}</p>
+          <Button type="button" variant="outline" onClick={handleRetry}>
+            {t("retry")}
+          </Button>
         </div>
       </div>
     )
@@ -437,68 +496,80 @@ export default function PromptBrowserPage() {
 
   return (
     <>
-      <div className="flex flex-1 flex-col overflow-hidden" style={{ height: "calc(100dvh - 2.5rem)" }}>
-      <PromptTopBar
-        files={fileIndex?.files || []}
-        currentFileId={currentFileId}
-        onFileChange={handleFileChange}
-        filterQuery={filterQuery}
-        onFilterChange={handleFilterChange}
-        filterScope={filterScope}
-        onFilterScopeChange={handleFilterScopeChange}
-        filterMode={filterMode}
-        onFilterModeChange={handleFilterModeChange}
-        matchCount={searchMatches.length}
-        activeMatchIndex={activeMatchIndex}
-        onNextMatch={() => goToMatch(1)}
-        onPrevMatch={() => goToMatch(-1)}
-      />
+      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+        <PromptTopBar
+          files={fileIndex?.files || []}
+          currentFileId={currentFileId}
+          onFileChange={handleFileChange}
+          filterQuery={filterQuery}
+          onFilterChange={handleFilterChange}
+          filterScope={filterScope}
+          onFilterScopeChange={handleFilterScopeChange}
+          filterMode={filterMode}
+          onFilterModeChange={handleFilterModeChange}
+          matchCount={searchMatches.length}
+          activeMatchIndex={activeMatchIndex}
+          onNextMatch={() => goToMatch(1)}
+          onPrevMatch={() => goToMatch(-1)}
+          tocButtonRef={tocButtonRef}
+          onOpenToc={() => setTocMobileOpen(true)}
+          tocDisabled={!fileData}
+        />
 
-      <div className="flex flex-1 overflow-hidden">
-        {fileData && (
-          <TocSidebar
-            toc={filteredToc}
-            activeSection={effectiveActiveSection}
-            onSectionClick={handleSectionClick}
-            expandedNodes={expandedNodes}
-            onToggleExpand={handleToggleExpand}
-          />
-        )}
-
-        <main className="flex-1 overflow-hidden">
-          {loading && (
-            <div className="flex h-full items-center justify-center">
-              <div className="text-sm text-muted-foreground">加载中...</div>
-            </div>
-          )}
-          {!loading && fileData && isFiltering && filteredEntries.length === 0 && (
-            <div className="flex h-full items-center justify-center">
-              <div className="text-sm text-muted-foreground">无匹配结果</div>
-            </div>
-          )}
-          {!loading && fileData && filteredEntries.length > 0 && (
-            <PromptEntryList
-              entries={filteredEntries}
-              model={model}
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {fileData && (
+            <TocSidebar
+              toc={filteredToc}
               activeSection={effectiveActiveSection}
-              scrollTarget={scrollTarget}
-              onScrollComplete={() => setScrollTarget(null)}
-              onTopEntryChange={handleTopEntryChange}
-              highlightEntryId={highlightEntryId}
+              onSectionClick={handleSectionClick}
+              expandedNodes={expandedNodes}
+              onToggleExpand={handleToggleExpand}
+              mobileOpen={tocMobileOpen}
+              onMobileOpenChange={setTocMobileOpen}
+              returnFocusRef={tocButtonRef}
             />
           )}
-          {!loading && fileData && !isFiltering && filteredEntries.length === 0 && (
-            <div className="flex h-full items-center justify-center">
-              <div className="text-sm text-muted-foreground">无条目</div>
-            </div>
-          )}
-        </main>
+
+          <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            {loading && (
+              <div className="flex h-full items-center justify-center p-4">
+                <div className="text-sm text-muted-foreground">
+                  {t("loading")}
+                </div>
+              </div>
+            )}
+            {!loading && fileData && isFiltering && filteredEntries.length === 0 && (
+              <div className="flex h-full items-center justify-center p-4">
+                <div className="text-sm text-muted-foreground">
+                  {t("noResults")}
+                </div>
+              </div>
+            )}
+            {!loading && fileData && filteredEntries.length > 0 && (
+              <PromptEntryList
+                entries={filteredEntries}
+                model={model}
+                activeSection={effectiveActiveSection}
+                scrollTarget={scrollTarget}
+                onScrollComplete={() => setScrollTarget(null)}
+                onTopEntryChange={handleTopEntryChange}
+                highlightEntryId={highlightEntryId}
+              />
+            )}
+            {!loading && fileData && !isFiltering && filteredEntries.length === 0 && (
+              <div className="flex h-full items-center justify-center p-4">
+                <div className="text-sm text-muted-foreground">
+                  {t("noEntries")}
+                </div>
+              </div>
+            )}
+          </main>
+        </div>
       </div>
-    </div>
-    <AuthLoginDialog
-      open={loginDialogOpen}
-      onOpenChange={setLoginDialogOpen}
-    />
+      <AuthLoginDialog
+        open={loginDialogOpen}
+        onOpenChange={setLoginDialogOpen}
+      />
     </>
   )
 }

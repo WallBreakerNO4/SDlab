@@ -1,5 +1,6 @@
 "use client"
 
+import { useTranslations } from "next-intl"
 import { cn } from "@/lib/utils"
 import { ChevronRight } from "lucide-react"
 import type { TocNode } from "@/lib/prompt-types"
@@ -37,7 +38,8 @@ function TocItem({
   level?: number
   parentPath?: string[]
 }) {
-  const hasChildren = node.children && node.children.length > 0
+  const t = useTranslations("prompts")
+  const hasChildren = Boolean(node.children && node.children.length > 0)
   const isActive = activeSection === node.title
   const nodePath = [...parentPath, node.title]
   const key = nodeKey(nodePath)
@@ -52,30 +54,43 @@ function TocItem({
 
   return (
     <div>
-      <button
-        onClick={handleClick}
-        className={cn(
-          "w-full flex items-center gap-1 rounded-md px-2 py-1 text-left text-xs transition-colors",
-          "hover:bg-accent",
-          isActive && "bg-accent font-medium text-accent-foreground"
-        )}
-        style={{ paddingLeft: `${8 + level * 12}px` }}
+      <div
+        className="flex min-w-0 items-center gap-0.5"
+        style={{ marginLeft: `${Math.min(level, 4) * 12}px` }}
       >
-        {hasChildren && (
-          <ChevronRight
-            className={cn(
-              "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
-              expanded && "rotate-90"
-            )}
-            onClick={(e) => {
-              e.stopPropagation()
-              onToggleExpand(key)
-            }}
+        {hasChildren ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={expanded ? t("collapseSection") : t("expandSection")}
+            onClick={() => onToggleExpand(key)}
+            className="flex h-[44px] w-[40px] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:h-6 md:w-6"
+          >
+            <ChevronRight
+              className={cn(
+                "h-3 w-3 shrink-0 text-muted-foreground transition-transform",
+                expanded && "rotate-90",
+              )}
+            />
+          </button>
+        ) : (
+          <span
+            aria-hidden="true"
+            className="h-[44px] w-[40px] shrink-0 md:h-6 md:w-6"
           />
         )}
-        {!hasChildren && <span className="w-3 shrink-0" />}
-        <span className="truncate">{node.title}</span>
-      </button>
+        <button
+          type="button"
+          onClick={handleClick}
+          className={cn(
+            "flex min-h-[44px] min-w-0 flex-1 items-center rounded-md px-2 py-1 text-left text-xs transition-colors md:min-h-7",
+            "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            isActive && "bg-accent font-medium text-accent-foreground",
+          )}
+        >
+          <span className="truncate">{node.title}</span>
+        </button>
+      </div>
 
       {hasChildren && expanded && (
         <TocTree

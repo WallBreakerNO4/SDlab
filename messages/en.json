@@ -38,7 +38,23 @@
     "clearCache": "Clear Image Cache",
     "cacheCleared": "Image cache cleared, refreshing...",
     "logout": "Log Out",
-    "toggleTheme": "Toggle Theme"
+    "toggleTheme": "Toggle Theme",
+    "promptCodex": "Prompt Codex",
+    "openMenu": "Open navigation menu",
+    "closeMenu": "Close navigation menu",
+    "mobileMenuTitle": "Navigation",
+    "mobileMenuDescription": "Browse pages and adjust site preferences",
+    "home": "Home",
+    "about": "About",
+    "privacy": "Privacy Policy",
+    "language": "Language",
+    "languageZh": "中文",
+    "languageEn": "English",
+    "theme": "Theme",
+    "navigationSection": "Pages",
+    "preferencesSection": "Preferences",
+    "accountSection": "Account",
+    "close": "Close"
   },
   "home": {
     "badge": "Stable Diffusion Research",
@@ -64,7 +80,17 @@
     "github": "Continue with GitHub",
     "google": "Continue with Google",
     "microsoft": "Continue with Microsoft",
-    "redirecting": "Redirecting…"
+    "redirecting": "Redirecting…",
+    "dismissError": "Dismiss error",
+    "errors": {
+      "authNotConfigured": "Authentication is not configured in this environment.",
+      "oauthCancelled": "Sign-in was cancelled. You can try again when ready.",
+      "oauthCallbackFailed": "Sign-in did not complete. Please try again.",
+      "oauthStartFailed": "Failed to start sign-in. Please try again later.",
+      "providerStartFailed": "Failed to start {provider} sign-in. Please try again later.",
+      "generic": "Sign-in failed. Please try again later.",
+      "signOutFailed": "Failed to sign out. Please try again later."
+    }
   },
   "modelDetail": {
     "breadcrumbHome": "Home",
@@ -82,7 +108,9 @@
     "collapseDescription": "Collapse model description",
     "descriptionRegionLabel": "Full model description",
     "guide": "Usage guide",
-    "inProgressBanner": "This model is still being evaluated. Full results are coming — you can browse the partial results in the meantime."
+    "inProgressBanner": "This model is still being evaluated. Full results are coming — you can browse the partial results in the meantime.",
+    "statusInProgress": "In progress",
+    "statusComplete": "Complete"
   },
   "virtualGrid": {
     "toolsLabel": "Tools",
@@ -116,11 +144,60 @@
     "copyCommonPrompt": "Copy Common Prompt",
     "copiedArtist": "Artist copied",
     "copiedCommonPrompt": "Common Prompt copied",
-    "copyFailed": "Copy failed",
+    "copyFailed": "Copy failed, please copy manually",
     "rowRangeError": "Row number must be between 1 and {max}",
     "searchShortcut": "Press / to search",
     "searchActiveLabel": "Search active",
-    "hiddenColumnsLabel": "Hidden columns"
+    "hiddenColumnsLabel": "Hidden columns",
+    "viewModeLabel": "View mode",
+    "singleColumnView": "Single",
+    "matrixView": "Matrix",
+    "sceneSelectorLabel": "Scene",
+    "prevScene": "Previous scene",
+    "nextScene": "Next scene",
+    "mobileBarLabel": "Model navigation controls",
+    "mobileSceneAction": "Scene",
+    "mobileSearchAction": "Search",
+    "mobileFavoritesAction": "Favorites",
+    "mobileToolsAction": "Tools",
+    "drawerDescription": "Switch scene, search artist prompts, jump to a row, or view favorites",
+    "drawerSceneTitle": "Select Scene",
+    "drawerSearchTitle": "Search Artist Prompts",
+    "drawerFavoritesTitle": "Favorite Artist Prompts",
+    "drawerToolsTitle": "Grid Tools",
+    "drawerTabTools": "Tools",
+    "drawerTabSearch": "Search",
+    "drawerTabFavorites": "Favorites",
+    "drawerTabScene": "Scene",
+    "searchResultsLabel": "Search results",
+    "searchResultsTruncated": "Showing first {shown} of {total} matches. Refine search for more.",
+    "jumpRangeHint": "Enter a row number between 1 and {max}",
+    "jumpQuickStart": "First #1",
+    "jumpQuickMiddle": "Middle #{line}",
+    "jumpQuickEnd": "Last #{line}",
+    "targetRowHighlighted": "Located row #{line}",
+    "mobileFavoritesLoginHint": "Sign in to view and jump to your favorite artist prompts",
+    "mobileFavoritesLoginAction": "Sign in to view favorites",
+    "artistColumnHeader": "Artist",
+    "expandPromptSummary": "Expand full artist prompt",
+    "collapsePromptSummary": "Collapse artist prompt",
+    "expandPromptShort": "Expand",
+    "collapsePromptShort": "Collapse",
+    "viewFullPrompt": "View full artist prompt",
+    "fullPromptTitle": "Row #{line} Full Artist Prompt",
+    "copyPrompt": "Copy artist prompt",
+    "imageSizeLabel": "Image size",
+    "imageSizeSmall": "S",
+    "imageSizeMedium": "M",
+    "imageSizeLarge": "L",
+    "imageSizeSmallAria": "Small image size",
+    "imageSizeMediumAria": "Default image size",
+    "imageSizeLargeAria": "Large image size",
+    "retry": "Retry",
+    "retrying": "Retrying...",
+    "imageLoadFailed": "Image failed to load",
+    "retryRowAria": "Retry loading row {line}",
+    "retryImageAria": "Retry loading image"
   },
   "cellDialog": {
     "title": "Cell Preview",
@@ -142,28 +219,74 @@
     "collapse": "Collapse",
     "expand": "Expand",
     "inProgress": "In progress",
-    "scrollLeft": "Scroll left",
-    "scrollRight": "Scroll right"
+    "scrollLeft": "Previous thumbnail",
+    "scrollRight": "Next thumbnail",
+    "previewImageLabel": "Preview {name} sample image {index} of {total}",
+    "thumbsIndicator": "{current} / {total}",
+    "thumbsRegionLabel": "{name} sample thumbnails",
+    "closePreview": "Close preview",
+    "enterDetail": "View evaluation",
+    "goToThumb": "Go to sample image {index}"
   },
   "prompts": {
     "title": "Prompt Codex — SD Style Lab",
     "description": "Browse structured prompt tags, select and copy for image generation. Supports NovelAI and ComfyUI formats.",
+    "headerTitle": "Prompt Codex",
     "searchPlaceholder": "Search tags or names...",
+    "clearSearch": "Clear search",
+    "openToc": "Open contents",
+    "tocTitle": "Table of contents",
+    "expandSection": "Expand section",
+    "collapseSection": "Collapse section",
+    "openSettings": "Open settings",
+    "settingsTitle": "Settings",
+    "settingsDescription": "Adjust search, matching and weight options.",
+    "close": "Close",
+    "toggleTheme": "Toggle theme",
     "loading": "Loading...",
+    "loadError": "Failed to load",
+    "retry": "Retry",
     "noResults": "No results",
     "noEntries": "No entries",
     "copySuccess": "Prompt copied",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Copy failed",
     "modelLabel": "Target Model",
     "fileLabel": "Select Codex",
+    "filterScopeLabel": "Search scope",
     "filterScopeAll": "All",
     "filterScopeName": "Name",
     "filterScopeTag": "Tag",
+    "filterModeLabel": "Match mode",
     "filterExact": "Exact",
     "filterFuzzy": "Fuzzy",
     "matchCount": "{current}/{total}",
     "nextMatch": "Next Match",
     "prevMatch": "Previous Match",
+    "weightMode": "Weight mode",
+    "weightModeDefault": "Default",
+    "weightModeAnima": "Anima",
+    "weightModeAnimaHelp": "In Anima mode, all weights are squared (weight²) when displaying and copying, matching the Anima model family's generation behavior.",
+    "weightModeComfyOnly": "Weight mode only applies to ComfyUI.",
+    "tagsLabel": "Tags",
+    "placeholderWarning": "This entry contains placeholders; replace them before copying",
+    "variantsLabel": "Variants",
+    "charactersTitle": "Characters",
+    "characterCount": "{count, plural, =1 {# character} other {# characters}}",
     "characterBlock": "Character {id}",
+    "choiceLabel": "Choice",
+    "choiceSelectPlaceholder": "Select...",
+    "choicePlaceholderNoSelection": "None",
+    "choiceDoNotInclude": "None (don't add)",
+    "choiceDoNotIncludeDescription": "Do not add any tags",
+    "choiceEmpty": "(empty)",
+    "choiceViewAllTitle": "All options",
+    "choiceOptionLabel": "Option {index}",
+    "choiceSelected": "Selected",
+    "viewAllOptions": "View all options",
+    "tagPlaceholderHelp": "This tag is a placeholder; replace it with actual content",
+    "tagWeight": "Weight: {weight}",
     "loginGateTitle": "Sign in to browse the Prompt Codex",
     "loginGateDescription": "Sign in to browse structured prompt tags, select and copy for NovelAI and ComfyUI image generation.",
     "loginGateButton": "Sign in / Register"
@@ -207,5 +330,78 @@
     ,"jumpToModelRow": "Jump to row {row} in {model}"
     ,"modelInProgress": "In progress"
     ,"comparisonInProgressNote": "Models under evaluation don't take part in comparisons yet; they join automatically once complete."
+    ,"mobileBrowseModeLabel": "Browse mode"
+    ,"mobileSingleModelMode": "Single model"
+    ,"mobileStatsSummary": "{favoritesCount} favorites · {modelsCount} completed evaluations"
+    ,"mobileSelectModel": "Switch model"
+    ,"mobileActiveModelLabel": "Current evaluation"
+    ,"mobileNoCompletedModels": "No completed evaluations available yet. They will appear once finished."
+    ,"mobileViewSceneDetails": "View all scenes"
+    ,"mobileOpenImage": "Open fullscreen image: {label}"
+    ,"previousSlide": "Previous image"
+    ,"nextSlide": "Next image"
+    ,"lineNumberBadge": "Row {line}"
+    ,"sceneGroupProgress": "Scene {current} / {total}"
+    ,"sceneJumpNavLabel": "Scene sections"
+    ,"detailNoScenes": "No scene images available."
+    ,"viewerOpenModelRow": "Go to model row {line}"
+    ,"mobilePairCompareMode": "Side-by-side"
+    ,"mobileMatrixMode": "Full matrix"
+    ,"mobilePairModelALabel": "Model A"
+    ,"mobilePairModelBLabel": "Model B"
+    ,"mobilePairSelectModelA": "Select Model A"
+    ,"mobilePairSelectModelB": "Select Model B"
+    ,"mobilePairSwapModels": "Swap compared models"
+    ,"mobilePairNeedTwoModels": "At least 2 completed evaluations are needed for side-by-side comparison."
+    ,"mobileOpenImageWithModel": "Open fullscreen image: {label} ({model})"
+    ,"mobileMatrixScrollHint": "Swipe horizontally to browse all completed evaluations"
+    ,"syncModeHelpClose": "Close help"
+  }
+  ,"imageViewer": {
+    "close": "Close",
+    "previous": "Previous",
+    "next": "Next",
+    "previousScene": "Previous scene",
+    "nextScene": "Next scene",
+    "previousArtist": "Previous artist",
+    "nextArtist": "Next artist",
+    "previousBatch": "Previous image",
+    "nextBatch": "Next image",
+    "axisSwitchLabel": "Switch navigation axis",
+    "axisScene": "Fixed artist · Change scene",
+    "axisArtist": "Fixed scene · Change artist",
+    "sceneSummary": "Scene {index}/{total}",
+    "artistSummary": "Artist {index}/{total}",
+    "batchSummary": "Image {index}/{total}",
+    "showInfo": "Show info",
+    "hideInfo": "Hide info",
+    "loading": "Loading...",
+    "lockedDescription": "Sign in to view this image",
+    "loginToView": "Sign in to view",
+    "pending": "Pending",
+    "empty": "Missing",
+    "error": "Load Failed",
+    "stageAriaLabel": "Image preview area",
+    "zoomControlsLabel": "Zoom controls",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoomReset": "Reset zoom",
+    "zoomLevel": "{percent}%",
+    "infoPanelTitle": "Image info",
+    "closeInfo": "Close info panel",
+    "artistPromptLabel": "Artist Prompt",
+    "commonPromptLabel": "Common Prompt",
+    "copyArtistPrompt": "Copy Artist Prompt",
+    "copyCommonPrompt": "Copy Common Prompt",
+    "copyFailed": "Copy failed. Please copy manually.",
+    "sceneLabel": "Scene",
+    "artistLabel": "Artist",
+    "batchLabel": "Batch",
+    "promptHashLabel": "Prompt Hash",
+    "formatLabel": "Format",
+    "downloading": "Downloading...",
+    "downloadFailed": "Failed to download original image. Please try again.",
+    "downloadUnauthorized": "Access expired or unauthorized to download this image. Please sign in or refresh and try again.",
+    "downloadLoginRequired": "Sign in to download restricted images."
   }
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { BlurhashCanvas } from "@/components/comfyui/blurhash-canvas";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Link } from "@/i18n/navigation";
 
 import type { RunAssetSummary, RunSummary } from "@/lib/comfyui-types";
+import type { HomepagePreviewItem } from "@/components/home/preview-dialog";
 
 function resolvePreferredImageSource(
   asset: RunAssetSummary | null | undefined,
@@ -91,6 +93,62 @@ function CardImage({
   );
 }
 
+function stopActivationKeyPropagation(
+  e: ReactKeyboardEvent<HTMLElement>,
+) {
+  if (e.key === "Enter" || e.key === " ") {
+    e.stopPropagation();
+  }
+}
+
+export function resolveActiveThumbIndex(
+  containerLeft: number,
+  containerWidth: number,
+  scrollLeft: number,
+  scrollWidth: number,
+  items: Array<{ left: number; width: number }>,
+): number {
+  if (items.length <= 1) return 0;
+
+  const maxScrollLeft = Math.max(0, scrollWidth - containerWidth);
+  if (maxScrollLeft > 1) {
+    if (scrollLeft <= 2) return 0;
+    if (scrollLeft >= maxScrollLeft - 2) return items.length - 1;
+  }
+
+  const viewStart = scrollLeft;
+  const viewEnd = scrollLeft + containerWidth;
+  const viewCenter = scrollLeft + containerWidth / 2;
+  let bestIndex = 0;
+  let bestRatio = -1;
+  let bestCenterDistance = Number.POSITIVE_INFINITY;
+
+  items.forEach((item, index) => {
+    const itemStart = item.left - containerLeft + scrollLeft;
+    const itemEnd = itemStart + item.width;
+    const visibleWidth = Math.max(
+      0,
+      Math.min(itemEnd, viewEnd) - Math.max(itemStart, viewStart),
+    );
+    const ratio = item.width > 0 ? visibleWidth / item.width : 0;
+    const itemCenter = itemStart + item.width / 2;
+    const centerDistance = Math.abs(itemCenter - viewCenter);
+
+    const isBetterRatio = ratio > bestRatio + 1e-6;
+    const isTiedRatio = Math.abs(ratio - bestRatio) <= 1e-6;
+    if (
+      isBetterRatio ||
+      (isTiedRatio && centerDistance < bestCenterDistance)
+    ) {
+      bestIndex = index;
+      bestRatio = ratio;
+      bestCenterDistance = centerDistance;
+    }
+  });
+
+  return bestIndex;
+}
+
 function ExpandableDescription({ text }: { text: string }) {
   const t = useTranslations("modelCard");
   const [isExpanded, setIsExpanded] = useState(false);
@@ -98,37 +156,62 @@ function ExpandableDescription({ text }: { text: string }) {
   const textRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
-    if (textRef.current) {
-      setIsTruncated(
-        textRef.current.scrollHeight > textRef.current.clientHeight,
-      );
+    const el = textRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      // 展开状态已移除 line-clamp，此时测不到截断，保留上次结果供收起后复用。
+      if (isExpanded) return;
+      setIsTruncated(el.scrollHeight > el.clientHeight + 1);
+    };
+
+    measure();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(measure);
+      observer.observe(el);
     }
-  }, [text]);
+    window.addEventListener("resize", measure);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [text, isExpanded]);
 
   return (
     <div className="relative">
       <p
         ref={textRef}
-        className={`text-sm text-muted-foreground/70 leading-relaxed ${isExpanded ? "pb-6" : "line-clamp-2"
-          }`}
+        className={`text-sm text-muted-foreground/70 leading-relaxed ${
+          isExpanded ? "pb-10" : "line-clamp-2"
+        }`}
       >
         {text}
       </p>
       {isTruncated && (
         <div
-          className={`absolute bottom-0 right-0 flex items-center justify-end ${isExpanded
-            ? ""
-            : "w-20 h-6 bg-linear-to-r from-transparent via-card/90 to-card"
-            }`}
+          data-card-action-zone="true"
+          className={`absolute bottom-0 right-0 flex items-center justify-end ${
+            isExpanded
+              ? ""
+              : "w-20 bg-linear-to-r from-transparent via-card/90 to-card"
+          }`}
         >
           <button
+            type="button"
+            data-card-action-zone="true"
+            aria-expanded={isExpanded}
+            aria-label={isExpanded ? t("collapse") : t("expand")}
+            title={isExpanded ? t("collapse") : t("expand")}
+            onKeyDown={stopActivationKeyPropagation}
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
               setIsExpanded((prev) => !prev);
             }}
-            className="flex items-center justify-center p-1 text-muted-foreground hover:text-primary transition-colors focus:outline-none cursor-pointer"
-            title={isExpanded ? t("collapse") : t("expand")}
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-none p-1 text-muted-foreground transition-colors hover:text-primary cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isExpanded ? (
               <svg
@@ -140,6 +223,7 @@ function ExpandableDescription({ text }: { text: string }) {
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
+                aria-hidden="true"
               >
                 <path d="m18 15-6-6-6 6" />
               </svg>
@@ -153,6 +237,7 @@ function ExpandableDescription({ text }: { text: string }) {
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
+                aria-hidden="true"
               >
                 <path d="m6 9 6 6 6-6" />
               </svg>
@@ -177,158 +262,372 @@ function getFullResUrl(
   );
 }
 
+type ResolvedThumb = {
+  previewUrl: string;
+  imgSrc: string;
+  avifSrc: string | null;
+  webpSrc: string | null;
+  blurhash?: string | null;
+  blurhashWidth?: number | null;
+  blurhashHeight?: number | null;
+  width?: number | null;
+  height?: number | null;
+  aspectRatio: string;
+};
+
+function resolveHomepageThumbs(assets: RunAssetSummary[]): ResolvedThumb[] {
+  const resolved: ResolvedThumb[] = [];
+  for (const asset of assets) {
+    const source = resolvePreferredImageSource(asset);
+    const previewUrl = getFullResUrl(asset);
+    if (!source?.imgSrc || !previewUrl) continue;
+
+    resolved.push({
+      previewUrl,
+      imgSrc: source.imgSrc,
+      avifSrc: source.avifSrc,
+      webpSrc: source.webpSrc,
+      blurhash: asset.blurhash,
+      blurhashWidth: asset.blurhash_width,
+      blurhashHeight: asset.blurhash_height,
+      width: asset.width,
+      height: asset.height,
+      aspectRatio:
+        asset.width && asset.height
+          ? `${asset.width} / ${asset.height}`
+          : "2 / 3",
+    });
+  }
+  return resolved;
+}
+
 function HorizontalScrollList({
   assets,
+  modelName,
   onImageClick,
 }: {
   assets: RunAssetSummary[];
-  onImageClick: (url: string) => void;
+  modelName: string;
+  onImageClick: (
+    items: HomepagePreviewItem[],
+    index: number,
+    triggerEl: HTMLElement | null,
+  ) => void;
 }) {
   const t = useTranslations("modelCard");
   const scrollRef = useRef<HTMLDivElement>(null);
-  const scrollTimeout = useRef<NodeJS.Timeout | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    dragged: boolean;
+  } | null>(null);
+  const programmaticLockRef = useRef<number | null>(null);
+  const lockTimerRef = useRef<number | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
 
-  const copyCount = Math.max(5, Math.ceil(20 / Math.max(assets.length, 1)));
-  const displayAssets = Array.from({ length: copyCount }, () => assets).flat();
-  const middleCopyIndex = Math.floor(copyCount / 2);
+  const thumbs = useMemo(() => resolveHomepageThumbs(assets), [assets]);
+  const previewItems = useMemo<HomepagePreviewItem[]>(
+    () =>
+      thumbs.map((thumb, idx) => ({
+        id: `homepage-card-${idx}`,
+        src: thumb.previewUrl,
+        blurhash: thumb.blurhash,
+        width: thumb.width,
+        height: thumb.height,
+        alt: t("previewImageLabel", {
+          name: modelName,
+          index: idx + 1,
+          total: thumbs.length,
+        }),
+      })),
+    [modelName, t, thumbs],
+  );
+  const count = thumbs.length;
+  const safeActiveIndex =
+    count > 0 ? Math.min(Math.max(activeIndex, 0), count - 1) : 0;
+
+  const getThumbButtons = (el: HTMLDivElement) =>
+    Array.from(
+      el.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="homepage-thumb-preview-btn"]',
+      ),
+    );
+
+  const computeTargetScrollLeft = (el: HTMLDivElement, index: number) => {
+    const buttons = getThumbButtons(el);
+    const button = buttons[index];
+    if (!button) return el.scrollLeft;
+
+    const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    if (index === 0) return 0;
+    if (index === buttons.length - 1) return maxScrollLeft;
+
+    const scrollerRect = el.getBoundingClientRect();
+    const buttonRect = button.getBoundingClientRect();
+    const itemCenter =
+      buttonRect.left - scrollerRect.left + el.scrollLeft + buttonRect.width / 2;
+    const centered = itemCenter - el.clientWidth / 2;
+    return Math.min(maxScrollLeft, Math.max(0, centered));
+  };
+
+  const releaseProgrammaticLock = () => {
+    if (lockTimerRef.current !== null) {
+      window.clearTimeout(lockTimerRef.current);
+      lockTimerRef.current = null;
+    }
+    programmaticLockRef.current = null;
+  };
+
+  const lockProgrammaticScroll = (index: number) => {
+    if (lockTimerRef.current !== null) {
+      window.clearTimeout(lockTimerRef.current);
+    }
+    programmaticLockRef.current = index;
+    lockTimerRef.current = window.setTimeout(() => {
+      programmaticLockRef.current = null;
+      lockTimerRef.current = null;
+    }, 350);
+  };
 
   useEffect(() => {
-    if (scrollRef.current && assets.length > 0) {
-      const el = scrollRef.current;
-      const items = el.querySelectorAll<HTMLElement>(
-        ":scope > div.group\\/thumb",
-      );
-      if (items.length >= assets.length * copyCount) {
-        const firstItem = items[0];
-        const middleItem = items[assets.length * middleCopyIndex];
-        if (firstItem && middleItem) {
-          const shift = middleItem.offsetLeft - firstItem.offsetLeft;
-          el.scrollLeft = shift;
-        }
+    return () => {
+      if (lockTimerRef.current !== null) {
+        window.clearTimeout(lockTimerRef.current);
       }
-    }
-  }, [assets.length, copyCount, middleCopyIndex]);
+    };
+  }, []);
 
-  const handleScrollEvent = () => {
-    if (!scrollRef.current || assets.length === 0) return;
+  const goToIndex = (target: number) => {
+    if (count === 0) return;
+    const wrapped = ((target % count) + count) % count;
+    setActiveIndex(wrapped);
     const el = scrollRef.current;
+    if (!el) return;
 
-    if (scrollTimeout.current) clearTimeout(scrollTimeout.current);
+    lockProgrammaticScroll(wrapped);
+    el.scrollTo({
+      left: computeTargetScrollLeft(el, wrapped),
+      behavior: "smooth",
+    });
+  };
 
-    scrollTimeout.current = setTimeout(() => {
-      if (!el) return;
-      const items = el.querySelectorAll<HTMLElement>(
-        ":scope > div.group\\/thumb",
-      );
-      if (items.length < assets.length * 2) return;
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el || count === 0) return;
 
-      const firstItem = items[0];
-      const secondBlockItem = items[assets.length];
-      const segmentWidth = secondBlockItem.offsetLeft - firstItem.offsetLeft;
-
-      if (segmentWidth <= 0) return;
-
-      const centerPos = segmentWidth * middleCopyIndex;
-      if (Math.abs(el.scrollLeft - centerPos) > segmentWidth) {
-        const offset = centerPos - el.scrollLeft;
-        const k = Math.round(offset / segmentWidth);
-        el.scrollLeft += k * segmentWidth;
+    const lockedIndex = programmaticLockRef.current;
+    if (lockedIndex !== null) {
+      const targetLeft = computeTargetScrollLeft(el, lockedIndex);
+      if (Math.abs(el.scrollLeft - targetLeft) <= 2) {
+        releaseProgrammaticLock();
+      } else {
+        return;
       }
-    }, 150);
-  };
-
-  const scroll = (direction: "left" | "right", e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (scrollRef.current) {
-      const scrollAmount = direction === "left" ? -300 : 300;
-      scrollRef.current.scrollBy({ left: scrollAmount, behavior: "smooth" });
     }
+
+    const buttons = getThumbButtons(el);
+    if (buttons.length === 0) return;
+
+    const containerRect = el.getBoundingClientRect();
+    const items = buttons.map((button) => {
+      const rect = button.getBoundingClientRect();
+      return { left: rect.left, width: rect.width };
+    });
+    const next = resolveActiveThumbIndex(
+      containerRect.left,
+      el.clientWidth,
+      el.scrollLeft,
+      el.scrollWidth,
+      items,
+    );
+    setActiveIndex((prev) => (prev === next ? prev : next));
   };
 
-  if (!assets.length) return null;
+  if (count === 0) return null;
+
+  const showControls = count > 1;
 
   return (
-    <div className="relative group/list flex items-center">
-      <button
-        onClick={(e) => scroll("left", e)}
-        className="absolute left-0 z-20 bg-background/80 hover:bg-background text-foreground shadow-sm rounded-r-md p-1 opacity-0 group-hover/list:opacity-100 transition-opacity cursor-pointer"
-        aria-label={t("scrollLeft")}
-      >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+    <div
+      data-testid="homepage-thumbs-section"
+      data-card-action-zone="true"
+      role="region"
+      aria-label={t("thumbsRegionLabel", { name: modelName })}
+      className="relative flex min-w-0 flex-col gap-1.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          data-testid="homepage-thumbs-indicator"
+          className="shrink-0 font-mono text-[10px] tracking-widest text-muted-foreground opacity-100 visible"
         >
-          <path d="m15 18-6-6-6 6" />
-        </svg>
-      </button>
+          {t("thumbsIndicator", {
+            current: safeActiveIndex + 1,
+            total: count,
+          })}
+        </span>
 
-      <div
-        ref={scrollRef}
-        onScroll={handleScrollEvent}
-        className="flex gap-2 overflow-x-auto pb-1 pt-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] scrollbar-none snap-x w-full relative"
-      >
-        {displayAssets.map((thumbAsset, idx) => {
-          const thumbSource = resolvePreferredImageSource(thumbAsset);
-          if (!thumbSource?.imgSrc) return null;
-
-          const thumbRatio =
-            thumbAsset.width && thumbAsset.height
-              ? `${thumbAsset.width} / ${thumbAsset.height}`
-              : "2/3";
-
-          return (
-            <div
-              key={`${thumbSource.imgSrc || ""}-${idx}`}
-              className="relative h-32 shrink-0 overflow-hidden bg-muted/30 border border-border/40 snap-center group/thumb cursor-zoom-in"
-              style={{ aspectRatio: thumbRatio }}
+        {showControls ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="homepage-thumbs-prev"
+              aria-label={t("scrollLeft")}
+              onKeyDown={stopActivationKeyPropagation}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                const url = getFullResUrl(thumbAsset);
-                if (url) onImageClick(url);
+                goToIndex((safeActiveIndex - 1 + count) % count);
               }}
-              title={t("viewLarge")}
+              className="inline-flex size-11 shrink-0 items-center justify-center border border-border/40 bg-background/80 text-foreground transition-colors hover:bg-muted cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <CardImage
-                src={thumbSource.imgSrc}
-                avif={thumbSource.avifSrc}
-                webp={thumbSource.webpSrc}
-                alt=""
-                blurhash={thumbAsset.blurhash}
-                blurhashWidth={thumbAsset.blurhash_width}
-                blurhashHeight={thumbAsset.blurhash_height}
-                imgClassName="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover/thumb:scale-110"
-              />
-            </div>
-          );
-        })}
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              data-testid="homepage-thumbs-next"
+              aria-label={t("scrollRight")}
+              onKeyDown={stopActivationKeyPropagation}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                goToIndex((safeActiveIndex + 1) % count);
+              }}
+              className="inline-flex size-11 shrink-0 items-center justify-center border border-border/40 bg-background/80 text-foreground transition-colors hover:bg-muted cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      <button
-        onClick={(e) => scroll("right", e)}
-        className="absolute right-0 z-20 bg-background/80 hover:bg-background text-foreground shadow-sm rounded-l-md p-1 opacity-0 group-hover/list:opacity-100 transition-opacity cursor-pointer"
-        aria-label={t("scrollRight")}
+      {showControls ? (
+        <div className="min-w-0 w-full max-w-full overflow-x-auto scrollbar-none">
+          <div className="flex w-max min-w-full items-center justify-center gap-1">
+            {thumbs.map((_, dotIndex) => (
+              <button
+                key={dotIndex}
+                type="button"
+                aria-label={t("goToThumb", { index: dotIndex + 1 })}
+                aria-current={
+                  dotIndex === safeActiveIndex ? "true" : undefined
+                }
+                onKeyDown={stopActivationKeyPropagation}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  goToIndex(dotIndex);
+                }}
+                className="inline-flex h-11 min-w-6 shrink-0 items-center justify-center cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`block size-1.5 rounded-full transition-colors ${
+                    dotIndex === safeActiveIndex
+                      ? "bg-primary"
+                      : "bg-muted-foreground/30"
+                  }`}
+                />
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div
+        ref={scrollRef}
+        data-testid="homepage-thumbs-scroller"
+        onScroll={handleScroll}
+        className="relative flex gap-2 overflow-x-auto overscroll-x-contain pb-1 pt-1 snap-x snap-mandatory w-full max-w-full [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] scrollbar-none"
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="m9 18 6-6-6-6" />
-        </svg>
-      </button>
+        {thumbs.map((thumb, idx) => (
+          <button
+            key={`${thumb.imgSrc}-${idx}`}
+            type="button"
+            data-testid="homepage-thumb-preview-btn"
+            aria-label={t("previewImageLabel", {
+              name: modelName,
+              index: idx + 1,
+              total: count,
+            })}
+            title={t("viewLarge")}
+            onKeyDown={stopActivationKeyPropagation}
+            onPointerDown={(e) => {
+              dragRef.current = {
+                pointerId: e.pointerId,
+                startX: e.clientX,
+                startY: e.clientY,
+                dragged: false,
+              };
+            }}
+            onPointerMove={(e) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== e.pointerId) return;
+              if (
+                Math.hypot(
+                  e.clientX - drag.startX,
+                  e.clientY - drag.startY,
+                ) > 8
+              ) {
+                drag.dragged = true;
+              }
+            }}
+            onPointerCancel={() => {
+              dragRef.current = null;
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const drag = dragRef.current;
+              dragRef.current = null;
+              if (drag?.dragged) return;
+              onImageClick(previewItems, idx, e.currentTarget);
+            }}
+            className={`group/thumb relative h-32 min-w-22 shrink-0 snap-start overflow-hidden border bg-muted/30 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              idx === safeActiveIndex
+                ? "border-primary/60"
+                : "border-border/40"
+            }`}
+            style={{ aspectRatio: thumb.aspectRatio }}
+          >
+            <CardImage
+              src={thumb.imgSrc}
+              avif={thumb.avifSrc}
+              webp={thumb.webpSrc}
+              alt=""
+              blurhash={thumb.blurhash}
+              blurhashWidth={thumb.blurhashWidth}
+              blurhashHeight={thumb.blurhashHeight}
+              imgClassName="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover/thumb:scale-110"
+            />
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -336,7 +635,12 @@ function HorizontalScrollList({
 type ModelCardProps = {
   index: number;
   modelSummary: RunSummary;
-  onPreviewImage: (url: string) => void;
+  onPreviewImage: (
+    items: HomepagePreviewItem[],
+    index: number,
+    triggerEl: HTMLElement | null,
+    modelName: string,
+  ) => void;
 };
 
 export function ModelCard({
@@ -363,6 +667,12 @@ export function ModelCard({
   return (
     <Link
       href={`/models/${encodeURIComponent(modelSummary.run_dir)}`}
+      onClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("[data-card-action-zone]")) {
+          e.preventDefault();
+        }
+      }}
       className="group animate-fade-in-up block outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       style={{
         animationFillMode: "forwards",
@@ -405,11 +715,16 @@ export function ModelCard({
           </div>
         </div>
 
-        <CardContent className="flex flex-1 flex-col justify-between p-6 gap-6">
+        <CardContent className="flex flex-1 flex-col justify-between p-4 sm:p-6 gap-4 sm:gap-6">
           <div className="space-y-3">
             <h3 className="text-xl font-bold tracking-tight group-hover:text-primary transition-colors wrap-break-word">
               {modelName}
             </h3>
+
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.2em] text-primary/80">
+              {t("enterDetail")}
+              <span aria-hidden="true">→</span>
+            </span>
 
             {modelDesc ? <ExpandableDescription text={modelDesc} /> : null}
           </div>
@@ -418,7 +733,10 @@ export function ModelCard({
             {homepageCards.length > 0 ? (
               <HorizontalScrollList
                 assets={homepageCards}
-                onImageClick={onPreviewImage}
+                modelName={modelName}
+                onImageClick={(items, imageIndex, triggerEl) =>
+                  onPreviewImage(items, imageIndex, triggerEl, modelName)
+                }
               />
             ) : null}
           </div>

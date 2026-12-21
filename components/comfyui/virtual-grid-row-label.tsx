@@ -1,4 +1,8 @@
-import { Copy01Icon, StarIcon } from "@hugeicons/core-free-icons";
+import {
+  ArrowExpand01Icon,
+  Copy01Icon,
+  StarIcon,
+} from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useTranslations } from "next-intl";
 import type { CSSProperties, ReactNode } from "react";
@@ -7,14 +11,16 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import type { CachedRow, RunGridYPromptParts } from "./virtual-grid-types";
+import type { VirtualGridViewMode } from "./use-virtual-grid-layout";
+import { normalizePromptPart } from "./virtual-grid-utils";
 
-type PromptPartKind = "artist" | "common";
+export type PromptPartKind = "artist" | "common";
 
 /**
  * 行标签收藏星标状态。
  * 为 null / undefined 时（该行无 style_key 映射，或 style-items 拉取降级）不渲染星标。
  */
-type FavoriteStarState = {
+export type FavoriteStarState = {
   isFavorite: boolean;
   onToggle: () => void;
 };
@@ -32,10 +38,34 @@ type VirtualGridRowLabelProps = {
   ) => void | Promise<void>;
   highlightTerm?: string;
   favoriteStar?: FavoriteStarState | null;
+  variant?: VirtualGridViewMode;
+  compact?: boolean;
+  expanded?: boolean;
+  onViewFullPrompt?: () => void;
 };
 
 const NOVELAI_WEIGHT_RE = /^([\d.]+)::(.+?)( ::)?$/;
 const LEGACY_WEIGHT_RE = /:([0-9.]+)[)\]}]*$/;
+
+export function resolveLegacyRowLabel({
+  cachedRow,
+  preloadedYLabel,
+  yLabel,
+  loadFailedLabel,
+}: {
+  cachedRow: CachedRow | undefined;
+  preloadedYLabel: string;
+  yLabel: string;
+  loadFailedLabel: string;
+}): string {
+  if (cachedRow && cachedRow.status === "ready") {
+    return (cachedRow.yValue ?? preloadedYLabel) || "-";
+  }
+  if (cachedRow && cachedRow.status === "error") {
+    return preloadedYLabel || loadFailedLabel;
+  }
+  return yLabel;
+}
 
 function renderHighlightedText(
   text: string,
@@ -87,32 +117,67 @@ function parsePromptWeight(part: string): number {
 function PromptTokens({
   value,
   highlightTerm,
+  wrap = false,
+  clampLines,
 }: {
   value: string;
   highlightTerm?: string;
+  wrap?: boolean;
+  clampLines?: 1 | 2;
 }) {
+  if (clampLines) {
+    return (
+      <p
+        className={cn(
+          "text-muted-foreground w-full min-w-0 font-mono text-[10px] leading-relaxed whitespace-normal wrap-break-word [overflow-wrap:anywhere]",
+          clampLines === 1 ? "line-clamp-1" : "line-clamp-2",
+        )}
+      >
+        {renderHighlightedText(value, highlightTerm)}
+      </p>
+    );
+  }
+
   const parts = value
     .split(",")
     .map((part) => part.trim())
     .filter(Boolean);
+  const tokenOverflowClass = wrap
+    ? "min-w-0 whitespace-normal wrap-break-word [overflow-wrap:anywhere]"
+    : "truncate";
 
   if (parts.length <= 1) {
     return (
-      <p className="text-muted-foreground w-full wrap-break-word font-mono text-[10px] leading-relaxed">
+      <p
+        className={cn(
+          "text-muted-foreground w-full min-w-0 font-mono text-[10px] leading-relaxed",
+          wrap
+            ? "whitespace-normal wrap-break-word [overflow-wrap:anywhere]"
+            : "wrap-break-word",
+        )}
+      >
         {renderHighlightedText(value, highlightTerm)}
       </p>
     );
   }
 
   return (
-    <div className="flex max-h-full flex-wrap content-start gap-1">
+    <div
+      className={cn(
+        "flex max-h-full min-w-0 flex-wrap content-start gap-1",
+        wrap && "w-full",
+      )}
+    >
       {parts.map((part, index) => {
         const weight = parsePromptWeight(part);
         if (weight === 1) {
           return (
             <span
               key={`${part}-${index}`}
-              className="bg-muted/60 text-muted-foreground border-border/50 inline-block max-w-full truncate rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none"
+              className={cn(
+                "bg-muted/60 text-muted-foreground border-border/50 inline-block max-w-full rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none",
+                tokenOverflowClass,
+              )}
             >
               {renderHighlightedText(part, highlightTerm)}
             </span>
@@ -123,7 +188,10 @@ function PromptTokens({
           return (
             <span
               key={`${part}-${index}`}
-              className="bg-muted/30 text-muted-foreground border-border/20 inline-block max-w-full truncate rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none"
+              className={cn(
+                "bg-muted/30 text-muted-foreground border-border/20 inline-block max-w-full rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none",
+                tokenOverflowClass,
+              )}
               style={{ opacity: Math.max(0.3, weight) }}
             >
               {renderHighlightedText(part, highlightTerm)}
@@ -140,7 +208,10 @@ function PromptTokens({
         return (
           <span
             key={`${part}-${index}`}
-            className="inline-block max-w-full truncate rounded border border-[hsla(var(--weight-hue),80%,50%,0.3)] bg-[hsla(var(--weight-hue),80%,50%,0.15)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[hsl(var(--weight-hue),80%,40%)] dark:text-[hsl(var(--weight-hue),80%,65%)]"
+            className={cn(
+              "inline-block max-w-full rounded border border-[hsla(var(--weight-hue),80%,50%,0.3)] bg-[hsla(var(--weight-hue),80%,50%,0.15)] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[hsl(var(--weight-hue),80%,40%)] dark:text-[hsl(var(--weight-hue),80%,65%)]",
+              tokenOverflowClass,
+            )}
             style={style}
           >
             {renderHighlightedText(part, highlightTerm)}
@@ -151,7 +222,7 @@ function PromptTokens({
   );
 }
 
-function FavoriteStarButton({
+export function FavoriteStarButton({
   state,
   className,
 }: {
@@ -166,7 +237,7 @@ function FavoriteStarButton({
       size="icon-xs"
       variant="ghost"
       className={cn(
-        "h-5 w-5",
+        "h-5 w-5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
         state.isFavorite
           ? "text-amber-500 hover:text-amber-600 dark:text-amber-400 dark:hover:text-amber-300"
           : "text-muted-foreground hover:text-foreground",
@@ -184,7 +255,7 @@ function FavoriteStarButton({
     >
       <HugeiconsIcon
         icon={StarIcon}
-        className="h-3 w-3"
+        className="size-4"
         fill={state.isFavorite ? "currentColor" : "none"}
       />
     </Button>
@@ -198,6 +269,9 @@ function PromptPartSection({
   highlightTerm,
   onCopy,
   trailing,
+  variant,
+  expanded = false,
+  onViewFullPrompt,
 }: {
   kind: PromptPartKind;
   label: string;
@@ -206,26 +280,63 @@ function PromptPartSection({
   onCopy: (value: string, kind: PromptPartKind) => void | Promise<void>;
   /** 头部右侧附加小图标（星标），渲染在复制按钮左侧，不挤压现有交互 */
   trailing?: ReactNode;
+  variant: VirtualGridViewMode;
+  expanded?: boolean;
+  onViewFullPrompt?: () => void;
 }) {
   const t = useTranslations("virtualGrid");
   const copyLabel = kind === "artist" ? t("copyArtist") : t("copyCommonPrompt");
+  const isSingle = variant === "single";
+  const isCollapsedSingle = isSingle && !expanded;
 
   return (
     <section
-      className="group/prompt-part relative flex min-h-0 flex-col overflow-hidden px-3 py-2"
+      className={cn(
+        "group/prompt-part relative flex min-h-0 min-w-0 flex-col overflow-hidden",
+        isSingle ? (expanded ? "px-3 py-2.5" : "px-2 py-1.5") : "px-3 py-2",
+      )}
       data-testid={`run-grid-${kind}-prompt`}
     >
-      <div className="mb-1.5 flex h-5 shrink-0 items-center justify-between gap-2">
-        <span className="text-foreground/70 text-[9px] font-semibold uppercase">
+      <div
+        className={cn(
+          "flex min-w-0 shrink-0 items-center justify-between gap-2",
+          isSingle ? "mb-1 min-h-[44px]" : "mb-1.5 h-5",
+        )}
+      >
+        <span className="text-foreground/70 min-w-0 text-[9px] font-semibold uppercase">
           {label}
         </span>
-        <div className="flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           {trailing}
+          {!isSingle && onViewFullPrompt ? (
+            <button
+              type="button"
+              className="text-muted-foreground hover:bg-muted/60 hover:text-foreground inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+              aria-label={t("viewFullPrompt")}
+              title={t("viewFullPrompt")}
+              data-testid="run-grid-view-full-prompt"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onViewFullPrompt();
+              }}
+            >
+              <HugeiconsIcon
+                icon={ArrowExpand01Icon}
+                className="h-3 w-3"
+              />
+            </button>
+          ) : null}
           <Button
             type="button"
             size="icon-xs"
             variant="ghost"
-            className="text-muted-foreground hover:text-foreground -mr-1 h-5 w-5"
+            className={cn(
+              "text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+              isSingle
+                ? "h-11 w-11 min-h-[44px] min-w-[44px] whitespace-normal"
+                : "-mr-1 h-5 w-5",
+            )}
             aria-label={copyLabel}
             title={copyLabel}
             data-testid={`run-grid-copy-${kind}`}
@@ -235,14 +346,21 @@ function PromptPartSection({
               void onCopy(value, kind);
             }}
           >
-            <HugeiconsIcon icon={Copy01Icon} className="h-3 w-3" />
+            <HugeiconsIcon icon={Copy01Icon} className="size-4" />
           </Button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden pr-1">
-        <PromptTokens value={value} highlightTerm={highlightTerm} />
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden pr-1">
+        <PromptTokens
+          value={value}
+          highlightTerm={highlightTerm}
+          wrap={isSingle}
+          clampLines={isCollapsedSingle ? 1 : undefined}
+        />
       </div>
-      <div className="from-background/95 pointer-events-none absolute inset-x-3 bottom-0 h-4 bg-linear-to-t to-transparent" />
+      {!isSingle ? (
+        <div className="from-background/95 pointer-events-none absolute inset-x-3 bottom-0 h-4 bg-linear-to-t to-transparent" />
+      ) : null}
     </section>
   );
 }
@@ -251,24 +369,45 @@ function LegacyRowLabel({
   value,
   highlightTerm,
   onCopy,
+  wrap,
+  clampLines,
+  expanded = false,
+  className,
 }: {
   value: string;
   highlightTerm?: string;
   onCopy: (value: string) => void | Promise<void>;
+  wrap: boolean;
+  clampLines?: 1 | 2;
+  expanded?: boolean;
+  className?: string;
 }) {
   const t = useTranslations("virtualGrid");
   if (!value || value === "-") {
-    return <span className="text-muted-foreground/50 text-[10px]">-</span>;
+    return (
+      <span className={cn("text-muted-foreground/50 text-[10px]", className)}>
+        -
+      </span>
+    );
   }
 
   return (
     <button
       type="button"
-      className="h-full w-full cursor-pointer overflow-hidden pr-6 text-left transition-opacity hover:opacity-80"
+      className={cn(
+        "w-full min-w-0 cursor-pointer text-left transition-opacity hover:opacity-80",
+        expanded ? "h-auto overflow-visible" : "h-full overflow-hidden",
+        className,
+      )}
       onClick={() => void onCopy(value)}
       title={t("clickToCopy")}
     >
-      <PromptTokens value={value} highlightTerm={highlightTerm} />
+      <PromptTokens
+        value={value}
+        highlightTerm={highlightTerm}
+        wrap={wrap}
+        clampLines={clampLines}
+      />
     </button>
   );
 }
@@ -283,34 +422,131 @@ export function VirtualGridRowLabel({
   onCopyPromptPart,
   highlightTerm,
   favoriteStar,
+  variant = "matrix",
+  compact = false,
+  expanded = false,
+  onViewFullPrompt,
 }: VirtualGridRowLabelProps) {
   const t = useTranslations("virtualGrid");
-  const artist = promptParts?.artist?.trim() || null;
-  const commonPrompt = promptParts?.commonPrompt?.trim() || null;
+  const isSingle = variant === "single";
+  const isCompactMatrix = variant === "matrix" && compact;
+  const isExpandedSingle = isSingle && expanded;
+  const artist = normalizePromptPart(promptParts?.artist);
+  const commonPrompt = normalizePromptPart(promptParts?.commonPrompt);
   const hasPromptParts = artist !== null || commonPrompt !== null;
 
-  const legacyLabel =
-    cachedRow && cachedRow.status === "ready"
-      ? (cachedRow.yValue ?? preloadedYLabel) || "-"
-      : cachedRow && cachedRow.status === "error"
-        ? preloadedYLabel || t("loadFailed")
-        : yLabel;
+  const legacyLabel = resolveLegacyRowLabel({
+    cachedRow,
+    preloadedYLabel,
+    yLabel,
+    loadFailedLabel: t("loadFailed"),
+  });
+  const hasValidLegacy =
+    legacyLabel.trim().length > 0 && legacyLabel !== "-";
+  const canViewFullPrompt =
+    Boolean(onViewFullPrompt) && (hasPromptParts || hasValidLegacy);
+
+  if (isCompactMatrix) {
+    const compactStar = favoriteStar ? (
+      <FavoriteStarButton
+        state={favoriteStar}
+        className="h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 whitespace-normal"
+      />
+    ) : null;
+
+    return (
+      <div
+        className="bg-background/95 supports-backdrop-filter:bg-background/80 sticky left-0 z-20 flex h-full w-full min-w-0 flex-col gap-1 overflow-hidden border-r border-border/40 px-1 py-1 backdrop-blur"
+        data-testid="run-grid-y-label"
+      >
+        <div className="flex w-full min-w-0 items-center justify-between gap-1">
+          <span
+            data-testid="run-grid-row-number"
+            className="text-foreground shrink-0 font-mono text-xs font-semibold"
+          >
+            #{virtualRowIndex + 1}
+          </span>
+          {compactStar}
+        </div>
+        <button
+          type="button"
+          data-testid="run-grid-view-full-prompt"
+          aria-label={t("viewFullPrompt")}
+          title={t("viewFullPrompt")}
+          onClick={() => onViewFullPrompt?.()}
+          className="flex min-h-[44px] w-full min-w-0 flex-1 cursor-pointer flex-col items-start gap-1 overflow-hidden rounded-sm px-1 py-1 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+        >
+          {hasPromptParts ? (
+            <div className="flex w-full min-w-0 flex-col gap-1">
+              {artist ? (
+                <div className="min-w-0" data-testid="run-grid-artist-prompt">
+                  <span className="text-foreground/70 block text-[9px] font-semibold uppercase">
+                    {t("artistLabel")}
+                  </span>
+                  <p className="text-muted-foreground line-clamp-2 min-w-0 font-mono text-[10px] leading-snug whitespace-normal wrap-break-word [overflow-wrap:anywhere]">
+                    {renderHighlightedText(artist, highlightTerm)}
+                  </p>
+                </div>
+              ) : null}
+              {commonPrompt ? (
+                <div className="min-w-0" data-testid="run-grid-common-prompt">
+                  <span className="text-foreground/70 block text-[9px] font-semibold uppercase">
+                    {t("commonPromptLabel")}
+                  </span>
+                  <p className="text-muted-foreground line-clamp-2 min-w-0 font-mono text-[10px] leading-snug whitespace-normal wrap-break-word [overflow-wrap:anywhere]">
+                    {renderHighlightedText(commonPrompt, highlightTerm)}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="text-muted-foreground line-clamp-3 min-w-0 font-mono text-[10px] leading-relaxed whitespace-normal wrap-break-word [overflow-wrap:anywhere]">
+              {renderHighlightedText(legacyLabel, highlightTerm)}
+            </p>
+          )}
+        </button>
+      </div>
+    );
+  }
 
   const starButton = favoriteStar ? (
     <FavoriteStarButton state={favoriteStar} />
   ) : null;
+  const legacyTrailingCount = isSingle
+    ? 0
+    : (favoriteStar ? 1 : 0) +
+      (canViewFullPrompt && onViewFullPrompt ? 1 : 0);
+  const legacyTrailingPadding =
+    legacyTrailingCount >= 2
+      ? "pr-14"
+      : legacyTrailingCount === 1
+        ? "pr-6"
+        : "pr-0";
 
   return (
     <div
-      className="bg-background/95 supports-backdrop-filter:bg-background/80 sticky left-0 z-20 flex h-full w-full overflow-hidden border-r border-border/40 text-xs backdrop-blur"
+      className={cn(
+        "flex w-full text-xs",
+        isSingle
+          ? cn(
+              "relative min-w-0",
+              isExpandedSingle
+                ? "min-h-full overflow-visible"
+                : "h-full overflow-hidden",
+            )
+          : "bg-background/95 supports-backdrop-filter:bg-background/80 sticky left-0 z-20 h-full overflow-hidden border-r border-border/40 backdrop-blur",
+      )}
       data-testid="run-grid-y-label"
     >
       {hasPromptParts ? (
         <div
           className={cn(
-            "grid min-h-0 flex-1",
+            "grid min-h-0 min-w-0 flex-1",
             artist && commonPrompt
-              ? "grid-rows-2 divide-y divide-border/40"
+              ? cn(
+                  isExpandedSingle ? "grid-rows-[auto_auto]" : "grid-rows-2",
+                  "divide-y divide-border/40",
+                )
               : "grid-rows-1",
           )}
         >
@@ -322,6 +558,11 @@ export function VirtualGridRowLabel({
               highlightTerm={highlightTerm}
               onCopy={onCopyPromptPart}
               trailing={starButton}
+              variant={variant}
+              expanded={expanded}
+              onViewFullPrompt={
+                !isSingle && canViewFullPrompt ? onViewFullPrompt : undefined
+              }
             />
           ) : null}
           {commonPrompt ? (
@@ -332,28 +573,71 @@ export function VirtualGridRowLabel({
               highlightTerm={highlightTerm}
               onCopy={onCopyPromptPart}
               trailing={artist ? null : starButton}
+              variant={variant}
+              expanded={expanded}
+              onViewFullPrompt={
+                !isSingle && !artist && canViewFullPrompt
+                  ? onViewFullPrompt
+                  : undefined
+              }
             />
           ) : null}
         </div>
       ) : (
-        <div className="relative min-h-0 flex-1 overflow-hidden px-3 py-2">
+        <div
+          className={cn(
+            "relative min-w-0 flex-1",
+            isExpandedSingle
+              ? "w-full px-3 py-2.5"
+              : "min-h-0 overflow-hidden px-3 py-2",
+          )}
+        >
           <LegacyRowLabel
             value={legacyLabel}
             highlightTerm={highlightTerm}
             onCopy={onCopyRowLabel}
+            wrap={isSingle}
+            expanded={isExpandedSingle}
+            clampLines={isSingle && !isExpandedSingle ? 2 : undefined}
+            className={isSingle ? "pr-0" : legacyTrailingPadding}
           />
-          {favoriteStar ? (
-            <FavoriteStarButton
-              state={favoriteStar}
-              className="absolute right-1 top-1 z-10"
-            />
+          {!isSingle && (canViewFullPrompt || favoriteStar) ? (
+            <div className="absolute right-1 top-1 z-10 flex items-center gap-0.5">
+              {canViewFullPrompt && onViewFullPrompt ? (
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:bg-muted/60 hover:text-foreground inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                  aria-label={t("viewFullPrompt")}
+                  title={t("viewFullPrompt")}
+                  data-testid="run-grid-view-full-prompt"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onViewFullPrompt?.();
+                  }}
+                >
+                  <HugeiconsIcon
+                    icon={ArrowExpand01Icon}
+                    className="h-3 w-3"
+                  />
+                </button>
+              ) : null}
+              {favoriteStar ? <FavoriteStarButton state={favoriteStar} /> : null}
+            </div>
           ) : null}
-          <div className="from-background/95 pointer-events-none absolute inset-x-3 bottom-0 h-8 bg-linear-to-t to-transparent" />
+          {isSingle && !isExpandedSingle ? (
+            <div className="from-card/95 pointer-events-none absolute inset-x-3 bottom-0 h-8 bg-linear-to-t to-transparent" />
+          ) : null}
         </div>
       )}
-      <div className="text-muted-foreground/30 pointer-events-none absolute right-2 bottom-1 z-10 font-mono text-[10px] select-none">
-        #{virtualRowIndex + 1}
-      </div>
+      {isSingle ? null : (
+        <div
+          data-testid="run-grid-row-number"
+          className="text-muted-foreground/70 pointer-events-none absolute right-2 bottom-1 z-10 font-mono text-[10px] select-none"
+        >
+          #{virtualRowIndex + 1}
+        </div>
+      )}
     </div>
   );
 }

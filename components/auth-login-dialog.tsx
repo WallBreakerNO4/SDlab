@@ -1,7 +1,9 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { useAuth } from "./auth-provider";
 import {
   Dialog,
@@ -17,12 +19,67 @@ type AuthLoginDialogProps = {
   onOpenChange: (open: boolean) => void;
 };
 
+type ViewportStyle = {
+  top: number;
+  left: number;
+  maxHeight: number;
+  maxWidth: number;
+};
+
 export function AuthLoginDialog({ open, onOpenChange }: AuthLoginDialogProps) {
   const t = useTranslations("auth");
-  const { signInWithGitHub, signInWithGoogle, signInWithMicrosoft } = useAuth();
+  const tHeader = useTranslations("header");
+  const {
+    signInWithGitHub,
+    signInWithGoogle,
+    signInWithMicrosoft,
+    authError,
+    clearAuthError,
+  } = useAuth();
   const [signingIn, setSigningIn] = useState<
     "github" | "google" | "microsoft" | null
   >(null);
+  const [viewportStyle, setViewportStyle] = useState<ViewportStyle | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!open) {
+      queueMicrotask(() => setViewportStyle(null));
+      return;
+    }
+
+    const vv = window.visualViewport;
+    if (!vv) {
+      queueMicrotask(() => setViewportStyle(null));
+      return;
+    }
+
+    let cancelled = false;
+    const update = () => {
+      if (cancelled) {
+        return;
+      }
+      setViewportStyle({
+        top: Math.round(vv.offsetTop + vv.height / 2),
+        left: Math.round(vv.offsetLeft + vv.width / 2),
+        maxHeight: Math.max(120, Math.floor(vv.height - 16)),
+        maxWidth: Math.max(240, Math.floor(vv.width - 16)),
+      });
+    };
+    const scheduleUpdate = () => queueMicrotask(update);
+
+    scheduleUpdate();
+    vv.addEventListener("resize", scheduleUpdate);
+    vv.addEventListener("scroll", scheduleUpdate);
+    window.addEventListener("resize", scheduleUpdate);
+    return () => {
+      cancelled = true;
+      vv.removeEventListener("resize", scheduleUpdate);
+      vv.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+    };
+  }, [open]);
 
   const handleGitHub = useCallback(async () => {
     setSigningIn("github");
@@ -51,24 +108,60 @@ export function AuthLoginDialog({ open, onOpenChange }: AuthLoginDialogProps) {
     }
   }, [signInWithGoogle]);
 
+  const handleFocusScroll = useCallback(
+    (event: React.FocusEvent<HTMLButtonElement>) => {
+      event.currentTarget.scrollIntoView({ block: "nearest" });
+    },
+    [],
+  );
+
+  // 内联 maxWidth 会覆盖 sm:max-w-md，用固定宽度上限保住桌面端弹窗尺寸
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        data-testid="auth-login-dialog"
+        closeLabel={tHeader("close")}
+        className="max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain sm:w-[28rem]"
+        style={open && viewportStyle ? viewportStyle : undefined}
+      >
         <DialogHeader>
           <DialogTitle>{t("title")}</DialogTitle>
           <DialogDescription>{t("description")}</DialogDescription>
         </DialogHeader>
 
+        {authError ? (
+          <div
+            data-testid="auth-login-error"
+            role="alert"
+            className="border-destructive/40 bg-destructive/10 text-destructive flex items-center justify-between gap-2 rounded-sm border px-3 py-2 text-xs"
+          >
+            <span className="min-w-0 break-words">{authError}</span>
+            <button
+              type="button"
+              aria-label={t("dismissError")}
+              onClick={clearAuthError}
+              className="focus-visible:ring-ring inline-flex min-h-11 min-w-11 size-11 -mr-2 -my-2 shrink-0 items-center justify-center rounded-sm hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2"
+            >
+              <HugeiconsIcon
+                icon={Cancel01Icon}
+                strokeWidth={2}
+                className="size-3.5"
+              />
+            </button>
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-3 pt-2">
           <Button
             type="button"
             variant="outline"
-            className="w-full gap-2"
+            className="min-h-11 w-full gap-2 whitespace-normal text-center"
             disabled={signingIn !== null}
             onClick={() => void handleGitHub()}
+            onFocus={handleFocusScroll}
           >
             <svg
-              className="size-4"
+              className="size-4 shrink-0"
               viewBox="0 0 24 24"
               fill="currentColor"
               aria-hidden="true"
@@ -81,12 +174,13 @@ export function AuthLoginDialog({ open, onOpenChange }: AuthLoginDialogProps) {
           <Button
             type="button"
             variant="outline"
-            className="w-full gap-2"
+            className="min-h-11 w-full gap-2 whitespace-normal text-center"
             disabled={signingIn !== null}
             onClick={() => void handleGoogle()}
+            onFocus={handleFocusScroll}
           >
             <svg
-              className="size-4"
+              className="size-4 shrink-0"
               viewBox="0 0 24 24"
               fill="currentColor"
               aria-hidden="true"
@@ -102,12 +196,13 @@ export function AuthLoginDialog({ open, onOpenChange }: AuthLoginDialogProps) {
           <Button
             type="button"
             variant="outline"
-            className="w-full gap-2"
+            className="min-h-11 w-full gap-2 whitespace-normal text-center"
             disabled={signingIn !== null}
             onClick={() => void handleMicrosoft()}
+            onFocus={handleFocusScroll}
           >
             <svg
-              className="size-4"
+              className="size-4 shrink-0"
               viewBox="0 0 24 24"
               fill="currentColor"
               aria-hidden="true"

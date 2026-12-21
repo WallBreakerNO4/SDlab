@@ -15,6 +15,8 @@ import {
   getShiftWheelDelta,
   isComparisonSyncMode,
   resolveComparisonSyncMode,
+  resolvePlaceholderBlurhash,
+  resolveSlideBlurhash,
   wrapSlideIndex,
 } from "../components/favorites/comparison-matrix-utils";
 
@@ -85,6 +87,35 @@ test("slice lookup exposes the first placement and first x-column placeholders",
   assert.equal(
     getComparisonPlaceholderBlurhash(lookup, RUN_DIR, 7, 2),
     null,
+  );
+});
+
+test("mobile blurhash resolvers follow the canonical slice lookup keys", () => {
+  const lookup = buildComparisonBlurhashLookup({
+    "collection:1": [
+      {
+        run_dir: RUN_DIR,
+        y_index: 7,
+        blurhashes: [
+          [0, 0, "hash-x0-b0"],
+          [1, 2, "hash-x1-b2"],
+        ],
+      },
+    ],
+  });
+
+  assert.equal(
+    resolveSlideBlurhash(lookup, RUN_DIR, 7, 1, 2, null),
+    "hash-x1-b2",
+  );
+  assert.equal(
+    resolveSlideBlurhash(lookup, RUN_DIR, 7, 1, 2, "row-hash"),
+    "row-hash",
+  );
+  assert.equal(resolvePlaceholderBlurhash(lookup, RUN_DIR, 7), "hash-x0-b0");
+  assert.equal(
+    resolvePlaceholderBlurhash(lookup, RUN_DIR, 7, 1),
+    "hash-x1-b2",
   );
 });
 
