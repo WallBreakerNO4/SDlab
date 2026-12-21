@@ -192,7 +192,12 @@
     "imageSizeLarge": "L",
     "imageSizeSmallAria": "Small image size",
     "imageSizeMediumAria": "Default image size",
-    "imageSizeLargeAria": "Large image size"
+    "imageSizeLargeAria": "Large image size",
+    "retry": "Retry",
+    "retrying": "Retrying...",
+    "imageLoadFailed": "Image failed to load",
+    "retryRowAria": "Retry loading row {line}",
+    "retryImageAria": "Retry loading image"
   },
   "cellDialog": {
     "title": "Cell Preview",

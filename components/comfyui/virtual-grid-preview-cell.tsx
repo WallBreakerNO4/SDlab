@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { cn } from "@/lib/utils";
+import { BlurhashCanvas } from "./blurhash-canvas";
 import { GridImage } from "./grid-image";
 import { pickBestVariants } from "./virtual-grid-utils";
 import type { VirtualGridViewMode } from "./use-virtual-grid-layout";
@@ -39,6 +41,11 @@ type VirtualGridPreviewCellProps = {
   /** Global set of already-loaded image cache keys, persisted across re-renders. */
   globallyLoadedKeys?: Set<string>;
   variant?: VirtualGridViewMode;
+  lineNumber?: number;
+  sceneEpoch?: number;
+  releaseId?: string | null;
+  onRetryRow?: (yIndex: number) => void;
+  isRowRetrying?: boolean;
 };
 
 export function VirtualGridPreviewCell({
@@ -60,8 +67,21 @@ export function VirtualGridPreviewCell({
   onThumbLoad,
   globallyLoadedKeys,
   variant = "matrix",
+  lineNumber,
+  sceneEpoch,
+  releaseId,
+  onRetryRow,
+  isRowRetrying = false,
 }: VirtualGridPreviewCellProps) {
   const t = useTranslations("virtualGrid");
+  const cellIdentity = `${xIndex}:${yIndex}:${sceneEpoch ?? 0}`;
+  const [imageRetryState, setImageRetryState] = useState<{
+    key: string;
+    nonce: number;
+  }>({ key: "", nonce: 0 });
+  const [failedImageKey, setFailedImageKey] = useState<string | null>(null);
+  const imageRetryNonce =
+    imageRetryState.key === cellIdentity ? imageRetryState.nonce : 0;
   const isSingle = variant === "single";
   const rowCell =
     rowEntry && rowEntry.status === "ready"
@@ -86,19 +106,25 @@ export function VirtualGridPreviewCell({
     effectiveCategory !== "normal";
 
   const hasBlurhash = !!effectiveBlurhash;
-  const showImage = !!thumbVariants || hasBlurhash;
+  const isRowError = !isRowRetrying && rowEntry?.status === "error";
+  const showImage =
+    !isRowError && !isRowRetrying && (!!thumbVariants || hasBlurhash);
+  const isImageFailed =
+    showImage && !isLocked && failedImageKey === cellIdentity;
 
-  const placeholderState =
-    rowEntry && rowEntry.status === "error"
-      ? "error"
+  const placeholderState = isRowError
+    ? "error"
+    : isRowRetrying
+      ? "loading"
       : rowEntry
         ? isInProgress
           ? "pending"
           : "missing"
         : "loading";
-  const placeholderLabel =
-    placeholderState === "error"
-      ? t("loadFailed")
+  const placeholderLabel = isRowError
+    ? t("loadFailed")
+    : isRowRetrying
+      ? t("retrying")
       : placeholderState === "pending"
         ? t("pending")
         : placeholderState === "missing"
@@ -135,9 +161,78 @@ export function VirtualGridPreviewCell({
           onLockedClick={onRequireLogin}
           onImageLoaded={onThumbLoad}
           globallyLoadedKeys={globallyLoadedKeys}
+          xIndex={xIndex}
+          sceneEpoch={sceneEpoch}
+          releaseId={releaseId}
+          externalRetryNonce={imageRetryNonce}
+          onImageStateChange={(state) =>
+            setFailedImageKey((prev) =>
+              state === "error"
+                ? cellIdentity
+                : prev === cellIdentity
+                  ? null
+                  : prev,
+            )
+          }
         />
       </div>
       <div className="absolute inset-0 bg-foreground/0 transition-colors duration-300 pointer-events-none group-hover/cell:bg-foreground/5" />
+    </div>
+  ) : isRowError ? (
+    <div
+      data-testid="run-grid-row-error"
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "relative flex w-full min-w-0 max-w-full flex-col items-center justify-center gap-2 overflow-hidden rounded border px-2 text-center",
+        placeholderStateClass,
+      )}
+      style={{ height: previewHeight }}
+    >
+      {effectiveBlurhash ? (
+        <div className="pointer-events-none absolute inset-0 opacity-20">
+          <BlurhashCanvas
+            blurhash={effectiveBlurhash}
+            width={32}
+            height={32}
+            className="h-full w-full object-cover"
+          />
+        </div>
+      ) : null}
+      <span
+        data-testid="run-grid-placeholder"
+        data-placeholder-state="error"
+        className="relative z-10 text-xs font-medium"
+      >
+        {placeholderLabel}
+      </span>
+      {onRetryRow ? (
+        <button
+          type="button"
+          data-testid="run-grid-row-retry-btn"
+          data-row-index={yIndex}
+          aria-label={t("retryRowAria", { line: lineNumber ?? yIndex + 1 })}
+          className="relative z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-destructive/40 bg-background/95 px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={(event) => {
+            event.stopPropagation();
+            onRetryRow(yIndex);
+          }}
+        >
+          {t("retry")}
+        </button>
+      ) : null}
+    </div>
+  ) : isRowRetrying ? (
+    <div
+      className={cn(
+        "flex w-full min-w-0 max-w-full items-center justify-center rounded border text-[10px] font-medium",
+        placeholderStateClass,
+      )}
+      data-testid="run-grid-placeholder"
+      data-placeholder-state="loading"
+      style={{ height: previewHeight }}
+    >
+      {t("retrying")}
     </div>
   ) : (
     <div
@@ -163,33 +258,65 @@ export function VirtualGridPreviewCell({
           : "h-full border-r border-border/40 p-2 hover:bg-muted/20",
       )}
     >
-      {canOpenDialog && !isLocked ? (
-        <button
-          type="button"
-          data-testid="run-grid-preview-open-btn"
-          data-x-index={xIndex}
-          aria-label="打开单元格预览"
-          className={cn(
-            "focus-visible:ring-ring rounded text-left focus-visible:outline-none focus-visible:ring-2",
-            isSingle && "block w-full min-w-0",
-          )}
-          onClick={() => {
-            if (!rowCell) return;
-            onOpenCellDialog(
-              rowCell,
-              xIndex,
-              yIndex,
-              xLabel,
-              yLabel,
-              effectiveBlurhash,
-            );
-          }}
-        >
-          {previewNode}
-        </button>
-      ) : (
-        previewNode
-      )}
+      <div className="relative w-full min-w-0">
+        {canOpenDialog && !isLocked ? (
+          <button
+            type="button"
+            data-testid="run-grid-preview-open-btn"
+            data-x-index={xIndex}
+            aria-label="打开单元格预览"
+            disabled={isImageFailed}
+            tabIndex={isImageFailed ? -1 : undefined}
+            aria-hidden={isImageFailed || undefined}
+            className={cn(
+              "focus-visible:ring-ring block w-full min-w-0 rounded text-left focus-visible:outline-none focus-visible:ring-2",
+            )}
+            onClick={() => {
+              if (!rowCell) return;
+              onOpenCellDialog(
+                rowCell,
+                xIndex,
+                yIndex,
+                xLabel,
+                yLabel,
+                effectiveBlurhash,
+              );
+            }}
+          >
+            {previewNode}
+          </button>
+        ) : (
+          previewNode
+        )}
+        {isImageFailed ? (
+          <div
+            data-testid="run-grid-image-error"
+            role="status"
+            aria-live="polite"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded bg-background/85 px-2 text-center backdrop-blur-[1px]"
+          >
+            <span className="text-xs font-medium text-destructive">
+              {t("imageLoadFailed")}
+            </span>
+            <button
+              type="button"
+              data-testid="run-grid-image-retry-btn"
+              aria-label={t("retryImageAria")}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-destructive/40 bg-background px-3 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={(event) => {
+                event.stopPropagation();
+                setFailedImageKey(null);
+                setImageRetryState((prev) => ({
+                  key: cellIdentity,
+                  nonce: prev.key === cellIdentity ? prev.nonce + 1 : 1,
+                }));
+              }}
+            >
+              {t("retry")}
+            </button>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

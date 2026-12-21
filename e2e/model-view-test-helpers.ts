@@ -48,17 +48,51 @@ type InstallModelViewMockOptions = {
   /** 单元格图片尺寸；缺省 512 × 768。 */
   cellDimensions?: MockCellDimensions;
   thumbDelayMs?: number;
+  /** row manifest fulfill 前的固定延迟（毫秒）；缺省 0。 */
+  rowDelayMs?: number;
   description?: {
     zh: string;
     en?: string;
   };
   beforeDisplayFulfill?: () => Promise<void>;
+  /** 每次 row manifest 请求触及路由后、fulfill 前的可选钩子（可按 yIndex/attempt 门控慢响应）。 */
+  beforeRowFulfill?: (params: {
+    yIndex: number;
+    attempt: number;
+  }) => Promise<void> | void;
+  /** 返回 true 时该次 row manifest 返回 HTTP 500（attempt 从 1 开始）。 */
+  shouldFailRow?: (params: { yIndex: number; attempt: number }) => boolean;
+  /** 收到 row manifest 请求时立即回调（早于 beforeRowFulfill）。 */
+  onRowRequested?: (params: { yIndex: number; attempt: number }) => void;
+  /** 每次 thumb 请求触及路由后、fulfill 前的可选钩子（可按 xIndex/yIndex/attempt 门控错序响应）。 */
+  beforeThumbFulfill?: (params: {
+    xIndex: number;
+    yIndex: number;
+    url: string;
+    attempt: number;
+  }) => Promise<void> | void;
+  /** 返回 true 时该次 thumb 请求返回 HTTP 500（attempt 从 1 开始）。 */
+  shouldFailThumb?: (params: {
+    xIndex: number;
+    yIndex: number;
+    url: string;
+    attempt: number;
+  }) => boolean;
+  /** 收到 thumb 请求时立即回调（早于 beforeThumbFulfill）。 */
+  onThumbRequested?: (params: {
+    xIndex: number;
+    yIndex: number;
+    url: string;
+    attempt: number;
+  }) => void;
   /** 当前指针里的评测状态；缺省模拟缺状态字段的历史发布数据。 */
   runStatus?: EvaluationStatus;
   /** 行已就绪但没有图片的 y_index 列表（连同 BlurHash 一起置空）。 */
   emptyRowIndexes?: number[];
   /** row manifest 返回 500 的 y_index 列表，用于验证「加载失败」占位。 */
   failedRowIndexes?: number[];
+  /** 显式不生成 BlurHash 的 y_index 列表；不影响 emptyRowIndexes / failedRowIndexes 既有行为。 */
+  omitBlurhashRowIndexes?: number[];
   /** X 轴场景列；缺省为原有的 2 列 `列 1`/`Column 1`、`列 2`/`Column 2`。 */
   xColumns?: MockXColumn[];
   /** 单元格分类；缺省 `normal`，用于验证未登录态非 normal 分类的锁定门控。 */
@@ -87,7 +121,7 @@ const DEFAULT_X_COLUMNS: MockXColumn[] = Array.from(
 );
 
 const MEDIA_CELL_URL_PATTERN =
-  /\/media\/(\d+)-(\d+)\/(thumb|display)_webp\.webp(?:\?.*)?$/;
+  /\/media\/(\d+)-(\d+)\/(thumb|display)_(?:webp|avif)\.(?:webp|avif)$/;
 
 function buildBootstrap(
   runDir: string,
@@ -99,11 +133,39 @@ function buildBootstrap(
   yIndexesOverride: readonly number[] | undefined,
   cellCategory: MockCellCategory,
   cellDimensions: MockCellDimensions,
+  omitBlurhashRowIndexes: ReadonlySet<number> = new Set(),
 ) {
   const yIndexes =
     yIndexesOverride !== undefined
       ? [...yIndexesOverride]
       : Array.from({ length: rowCount }, (_, index) => index);
+  const yLabels = yIndexes.map((yIndex) => `第 ${yIndex} 行`);
+  const blurhashRowCount = yIndexes.reduce(
+    (count, yIndex) =>
+      emptyRowIndexes.has(yIndex) || omitBlurhashRowIndexes.has(yIndex)
+        ? count
+        : count + 1,
+    0,
+  );
+  const blurhashCells = new Array(blurhashRowCount * xColumns.length);
+  let blurhashCursor = 0;
+  for (const yIndex of yIndexes) {
+    if (emptyRowIndexes.has(yIndex) || omitBlurhashRowIndexes.has(yIndex)) {
+      continue;
+    }
+    for (let xIndex = 0; xIndex < xColumns.length; xIndex += 1) {
+      blurhashCells[blurhashCursor] = {
+        x_index: xIndex,
+        y_index: yIndex,
+        batch_index: 0,
+        category: cellCategory,
+        width: cellDimensions.width,
+        height: cellDimensions.height,
+        blurhash: MOCK_MODEL_VIEW_BLURHASH,
+      };
+      blurhashCursor += 1;
+    }
+  }
 
   return {
     run: {
@@ -118,28 +180,16 @@ function buildBootstrap(
       workflow: null,
     },
     xLabels: xColumns.map((column) => column.description.zh),
-    yLabels: yIndexes.map((yIndex) => `第 ${yIndex} 行`),
+    yLabels,
     ...(yPromptParts ? { yPromptParts: [...yPromptParts] } : {}),
     x_columns: xColumns.map((column) => ({
       ...(column.type !== undefined ? { type: column.type } : {}),
       description: { ...column.description },
     })),
     y_indexes: yIndexes,
-    y_labels: yIndexes.map((yIndex) => `第 ${yIndex} 行`),
+    y_labels: yLabels,
     prompts: [],
-    blurhash_cells: yIndexes
-      .filter((yIndex) => !emptyRowIndexes.has(yIndex))
-      .flatMap((yIndex) =>
-        xColumns.map((_, xIndex) => ({
-          x_index: xIndex,
-          y_index: yIndex,
-          batch_index: 0,
-          category: cellCategory,
-          width: cellDimensions.width,
-          height: cellDimensions.height,
-          blurhash: MOCK_MODEL_VIEW_BLURHASH,
-        })),
-      ),
+    blurhash_cells: blurhashCells,
   };
 }
 
@@ -200,14 +250,22 @@ export async function installModelViewMock(
     yIndexes,
     cellDimensions = DEFAULT_CELL_DIMENSIONS,
     thumbDelayMs = 0,
+    rowDelayMs = 0,
     description = {
       zh: "用于详情页 E2E 的确定性数据。",
       en: "Deterministic model detail E2E data.",
     },
     beforeDisplayFulfill,
+    beforeRowFulfill,
+    shouldFailRow,
+    onRowRequested,
+    beforeThumbFulfill,
+    shouldFailThumb,
+    onThumbRequested,
     runStatus,
     emptyRowIndexes = [],
     failedRowIndexes = [],
+    omitBlurhashRowIndexes = [],
     xColumns = DEFAULT_X_COLUMNS,
     cellCategory = "normal",
     yPromptParts,
@@ -216,6 +274,9 @@ export async function installModelViewMock(
 ) {
   const emptyRows = new Set(emptyRowIndexes);
   const failedRows = new Set(failedRowIndexes);
+  const omitBlurhashRows = new Set(omitBlurhashRowIndexes);
+  const rowAttempts = new Map<number, number>();
+  const thumbAttempts = new Map<string, number>();
   const bootstrap = buildBootstrap(
     runDir,
     rowCount,
@@ -226,6 +287,7 @@ export async function installModelViewMock(
     yIndexes,
     cellCategory,
     cellDimensions,
+    omitBlurhashRows,
   );
   const releaseBase = `runs/${runDir}/view/v2/${MOCK_MODEL_VIEW_RELEASE_ID}`;
 
@@ -258,7 +320,19 @@ export async function installModelViewMock(
       const match = route.request().url().match(PUBLIC_ROW_URL_PATTERN);
       const yIndex = match ? Number(match[1]) : 0;
       const resolvedYIndex = Number.isFinite(yIndex) ? yIndex : 0;
-      if (failedRows.has(resolvedYIndex)) {
+      const attempt = (rowAttempts.get(resolvedYIndex) ?? 0) + 1;
+      rowAttempts.set(resolvedYIndex, attempt);
+      onRowRequested?.({ yIndex: resolvedYIndex, attempt });
+      if (beforeRowFulfill) {
+        await beforeRowFulfill({ yIndex: resolvedYIndex, attempt });
+      }
+      if (rowDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, rowDelayMs));
+      }
+      if (
+        failedRows.has(resolvedYIndex) ||
+        shouldFailRow?.({ yIndex: resolvedYIndex, attempt })
+      ) {
         await route.fulfill({ status: 500, body: "mock row failure" });
         return;
       }
@@ -279,13 +353,9 @@ export async function installModelViewMock(
     new RegExp(`/runs/${runDir}/media/.*_webp\\.webp(\\?.*)?$`),
     async (route) => {
       const url = route.request().url();
+      const pathname = new URL(url).pathname;
       const isDisplay = DISPLAY_VARIANT_URL_PATTERN.test(url);
-      if (isDisplay && beforeDisplayFulfill) {
-        await beforeDisplayFulfill();
-      } else if (!isDisplay && thumbDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, thumbDelayMs));
-      }
-      const mediaMatch = url.match(MEDIA_CELL_URL_PATTERN);
+      const mediaMatch = pathname.match(MEDIA_CELL_URL_PATTERN);
       const imageParams = {
         xIndex: mediaMatch ? Number(mediaMatch[1]) : 0,
         yIndex: mediaMatch ? Number(mediaMatch[2]) : 0,
@@ -293,6 +363,32 @@ export async function installModelViewMock(
           | "thumb"
           | "display",
       };
+      if (isDisplay) {
+        if (beforeDisplayFulfill) {
+          await beforeDisplayFulfill();
+        }
+      } else {
+        const thumbKey = `${imageParams.xIndex}:${imageParams.yIndex}`;
+        const attempt = (thumbAttempts.get(thumbKey) ?? 0) + 1;
+        thumbAttempts.set(thumbKey, attempt);
+        const params = {
+          xIndex: imageParams.xIndex,
+          yIndex: imageParams.yIndex,
+          url,
+          attempt,
+        };
+        onThumbRequested?.(params);
+        if (beforeThumbFulfill) {
+          await beforeThumbFulfill(params);
+        }
+        if (thumbDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, thumbDelayMs));
+        }
+        if (shouldFailThumb?.(params)) {
+          await route.fulfill({ status: 500, body: "mock thumb failure" });
+          return;
+        }
+      }
       await route.fulfill({
         status: 200,
         contentType: "image/svg+xml",

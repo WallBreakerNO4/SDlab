@@ -104,10 +104,32 @@ export function useModelDetailData({
   const [currentView, setCurrentView] = useState<CurrentRunView | null>(null);
   const [viewAccess, setViewAccess] = useState<RunViewAccess | null>(null);
   const refreshPromiseRef = useRef<Promise<RunViewAccess | null> | null>(null);
+  const activeRunDirRef = useRef(runDir);
+  const mountedRef = useRef(true);
+  // runDir 变更需在本次 render 立即生效，旧 runDir 的迟到 access 响应才会被丢弃。
+  // eslint-disable-next-line react-hooks/refs
+  activeRunDirRef.current = runDir;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    refreshPromiseRef.current = null;
+  }, [runDir]);
 
   const refreshViewAccess = useCallback(async () => {
+    const targetRunDir = runDir;
+    const isCurrentRun = () =>
+      mountedRef.current && activeRunDirRef.current === targetRunDir;
+
     if (!currentUserId) {
-      setViewAccess(null);
+      if (isCurrentRun()) {
+        setViewAccess(null);
+      }
       return null;
     }
 
@@ -115,13 +137,18 @@ export function useModelDetailData({
       return refreshPromiseRef.current;
     }
 
-    const refreshPromise = fetchRunViewAccess(runDir)
+    const refreshPromise = fetchRunViewAccess(targetRunDir)
       .then((access) => {
+        if (!isCurrentRun()) {
+          return null;
+        }
         setViewAccess(access);
         return access;
       })
       .finally(() => {
-        refreshPromiseRef.current = null;
+        if (refreshPromiseRef.current === refreshPromise) {
+          refreshPromiseRef.current = null;
+        }
       });
 
     refreshPromiseRef.current = refreshPromise;
