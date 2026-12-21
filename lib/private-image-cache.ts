@@ -60,12 +60,13 @@ export async function loadPrivateImageObjectUrl(params: {
   cacheKey: string;
   url: string;
   signal?: AbortSignal;
+  bypassCache?: boolean;
 }): Promise<string> {
-  const { userId, cacheKey, url, signal } = params;
+  const { userId, cacheKey, url, signal, bypassCache = false } = params;
   const cache = await openUserCache(userId);
   const cacheRequestUrl = buildCacheRequestUrl(cacheKey);
 
-  if (cache) {
+  if (!bypassCache && cache) {
     const cached = await cache.match(cacheRequestUrl);
     if (cached) {
       return createObjectUrlFromResponse(cached);
@@ -75,6 +76,7 @@ export async function loadPrivateImageObjectUrl(params: {
   const response = await fetch(url, {
     mode: "cors",
     credentials: "same-origin",
+    cache: bypassCache ? "no-store" : undefined,
     signal,
   });
 

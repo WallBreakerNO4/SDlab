@@ -1,6 +1,7 @@
 "use client"
 
-import { useSyncExternalStore } from "react"
+import { useRef, useState, useSyncExternalStore, type RefObject } from "react"
+import { useTranslations } from "next-intl"
 import {
   Select,
   SelectContent,
@@ -10,17 +11,33 @@ import {
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover"
+import { PromptSettingsSheet } from "./prompt-settings-sheet"
 import { useModel } from "@/lib/prompt-model-context"
-import { Search, X, Moon, Sun, ChevronUp, ChevronDown, HelpCircle } from "lucide-react"
+import { cn } from "@/lib/utils"
+import {
+  Search,
+  X,
+  Moon,
+  Sun,
+  ChevronUp,
+  ChevronDown,
+  HelpCircle,
+  Menu,
+  Settings2,
+} from "lucide-react"
 import { useTheme } from "next-themes"
-import type { FileInfo, FilterScope, FilterMode } from "@/lib/prompt-types"
+import type {
+  FileInfo,
+  FilterScope,
+  FilterMode,
+  TargetModel,
+  WeightMode,
+} from "@/lib/prompt-types"
 
 interface TopBarProps {
   files: FileInfo[]
@@ -36,6 +53,18 @@ interface TopBarProps {
   activeMatchIndex?: number
   onNextMatch?: () => void
   onPrevMatch?: () => void
+  tocButtonRef: RefObject<HTMLButtonElement | null>
+  onOpenToc: () => void
+  tocDisabled?: boolean
+}
+
+function chipButtonClass(active: boolean) {
+  return cn(
+    "inline-flex h-7 shrink-0 items-center justify-center rounded-none border px-1.5 text-[10px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+    active
+      ? "border-primary bg-primary text-primary-foreground"
+      : "border-border bg-background text-foreground hover:bg-muted",
+  )
 }
 
 export function PromptTopBar({
@@ -52,190 +81,281 @@ export function PromptTopBar({
   activeMatchIndex = -1,
   onNextMatch,
   onPrevMatch,
+  tocButtonRef,
+  onOpenToc,
+  tocDisabled = false,
 }: TopBarProps) {
   const { model, setModel, weightMode, setWeightMode } = useModel()
   const { theme, setTheme } = useTheme()
+  const t = useTranslations("prompts")
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
-    () => false
+    () => false,
   )
 
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [weightHelpOpen, setWeightHelpOpen] = useState(false)
+  const settingsButtonRef = useRef<HTMLButtonElement>(null)
+
+  const scopes: FilterScope[] = ["all", "name", "tag"]
+  const scopeLabels: Record<FilterScope, string> = {
+    all: t("filterScopeAll"),
+    name: t("filterScopeName"),
+    tag: t("filterScopeTag"),
+  }
+  const weightModeLabels: Record<WeightMode, string> = {
+    default: t("weightModeDefault"),
+    anima: t("weightModeAnima"),
+  }
+
   return (
-    <header className="sticky top-0 z-50 flex h-14 items-center gap-3 border-b bg-background px-4">
-      <div className="flex items-center gap-2">
-        <Search className="h-5 w-5 text-primary" />
-        <h1 className="text-sm font-semibold tracking-tight hidden sm:inline">
-          Prompt 法典
-        </h1>
-      </div>
+    <header className="sticky top-0 z-30 flex flex-col gap-1.5 border-b bg-background px-1.5 py-1.5 md:flex-row md:flex-wrap md:items-center md:gap-2 md:px-3 md:py-1.5 lg:px-4 xl:h-14 xl:flex-nowrap xl:py-0">
+      {/* Mobile first row / flattened into desktop flex row */}
+      <div className="flex min-w-0 items-center gap-1.5 md:contents">
+        <Button
+          ref={tocButtonRef}
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-[44px] w-[44px] shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+          aria-label={t("openToc")}
+          title={t("openToc")}
+          disabled={tocDisabled}
+          onClick={onOpenToc}
+        >
+          <Menu className="h-5 w-5" />
+        </Button>
 
-      <div className="flex-1" />
-
-      {/* 搜索输入 */}
-      <div className="relative">
-        <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
-        <Input
-          data-prompt-search-input
-          placeholder="搜索标签或名称..."
-          value={filterQuery}
-          onChange={(e) => onFilterChange(e.target.value)}
-          className="h-8 w-50 pl-7 pr-7 text-xs"
-        />
-        {filterQuery && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="absolute right-0.5 top-1/2 -translate-y-1/2 h-6 w-6"
-            onClick={() => onFilterChange("")}
-          >
-            <X className="h-3 w-3" />
-          </Button>
-        )}
-      </div>
-
-      {/* 匹配导航按钮（类似浏览器 Ctrl+F） */}
-      {matchCount > 0 && (
-        <>
-          <span className="text-[10px] text-muted-foreground shrink-0 tabular-nums min-w-[3em] text-center">
-            {activeMatchIndex < 0
-              ? matchCount
-              : `${activeMatchIndex + 1}/${matchCount}`}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 shrink-0"
-            disabled={matchCount === 0}
-            onClick={onPrevMatch}
-            title="上一个匹配"
-          >
-            <ChevronUp className="h-3 w-3" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 shrink-0"
-            disabled={matchCount === 0}
-            onClick={onNextMatch}
-            title="下一个匹配"
-          >
-            <ChevronDown className="h-3 w-3" />
-          </Button>
-        </>
-      )}
-      {filterQuery && matchCount === 0 && (
-        <span className="text-[10px] text-muted-foreground shrink-0">
-          无结果
-        </span>
-      )}
-
-      {/* 匹配模式切换 */}
-      <Badge
-        variant={filterMode === "exact" ? "default" : "outline"}
-        className="cursor-pointer text-[10px] h-5 px-1.5 shrink-0"
-        onClick={() =>
-          onFilterModeChange(filterMode === "exact" ? "fuzzy" : "exact")
-        }
-      >
-        {filterMode === "exact" ? "精确" : "模糊"}
-      </Badge>
-
-      {/* 搜索范围 */}
-      <div className="flex gap-1">
-        {(["all", "name", "tag"] as FilterScope[]).map((s) => (
-          <Badge
-            key={s}
-            variant={filterScope === s ? "default" : "outline"}
-            className="cursor-pointer text-[10px] h-5 px-1.5"
-            onClick={() => onFilterScopeChange(s)}
-          >
-            {s === "all" ? "全部" : s === "name" ? "名称" : "Tag"}
-          </Badge>
-        ))}
-      </div>
-
-      <Select value={currentFileId} onValueChange={onFileChange}>
-        <SelectTrigger className="w-45 h-8 text-xs">
-          <SelectValue placeholder="选择法典" />
-        </SelectTrigger>
-        <SelectContent>
-          {files.map((f) => (
-            <SelectItem key={f.id} value={f.id} className="text-xs">
-              {f.title}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      <Select
-        value={model}
-        onValueChange={(v) => setModel(v as "novelai" | "comfyui")}
-      >
-        <SelectTrigger className="w-30 h-8 text-xs">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="novelai" className="text-xs">
-            NovelAI
-          </SelectItem>
-          <SelectItem value="comfyui" className="text-xs">
-            ComfyUI
-          </SelectItem>
-        </SelectContent>
-      </Select>
-
-      {model === "comfyui" && (
-        <div className="flex items-center gap-1">
-          <Select
-            value={weightMode}
-            onValueChange={(v) => setWeightMode(v as "default" | "anima")}
-          >
-            <SelectTrigger className="w-24 h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="default" className="text-xs">
-                默认
-              </SelectItem>
-              <SelectItem value="anima" className="text-xs">
-                Anima
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <TooltipProvider delayDuration={300}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex items-center cursor-help text-muted-foreground hover:text-foreground transition-colors">
-                  <HelpCircle className="h-3.5 w-3.5" />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" className="max-w-56">
-                <p className="text-xs">
-                  Anima 模式下复制和显示时会对所有权重进行平方计算（weight²），与 Anima 系列模型的生图行为一致。
-                </p>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
+        <div className="hidden shrink-0 items-center gap-2 md:order-1 xl:flex">
+          <Search className="h-5 w-5 text-primary" />
+          <h1 className="hidden text-sm font-semibold tracking-tight xl:inline">
+            {t("headerTitle")}
+          </h1>
         </div>
-      )}
 
-      <Button
-        variant="ghost"
-        size="icon"
-        className="h-8 w-8"
-        onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-      >
-        {mounted ? (
-          theme === "dark" ? (
-            <Sun className="h-4 w-4" />
-          ) : (
-            <Moon className="h-4 w-4" />
-          )
-        ) : (
-          <Sun className="h-4 w-4" />
+        <div className="relative min-w-0 flex-1 md:order-2 md:w-50 md:flex-none">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground md:left-2 md:h-3.5 md:w-3.5" />
+          <Input
+            data-prompt-search-input
+            placeholder={t("searchPlaceholder")}
+            value={filterQuery}
+            onChange={(e) => onFilterChange(e.target.value)}
+            className="h-[44px] pl-8 pr-11 text-sm focus-visible:ring-2 focus-visible:ring-ring md:h-8 md:w-50 md:pl-7 md:pr-7 md:text-xs"
+          />
+          {filterQuery && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="absolute right-0 top-0 h-[44px] w-[44px] focus-visible:ring-2 focus-visible:ring-ring md:right-0.5 md:top-1/2 md:h-6 md:w-6 md:-translate-y-1/2"
+              aria-label={t("clearSearch")}
+              title={t("clearSearch")}
+              onClick={() => onFilterChange("")}
+            >
+              <X className="h-4 w-4 md:h-3 md:w-3" />
+            </Button>
+          )}
+        </div>
+
+        <Button
+          ref={settingsButtonRef}
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-[44px] w-[44px] shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+          aria-label={t("openSettings")}
+          title={t("openSettings")}
+          onClick={() => setSettingsOpen(true)}
+        >
+          <Settings2 className="h-5 w-5" />
+        </Button>
+      </div>
+
+      {/* Mobile second row / flattened into desktop flex row */}
+      <div className="flex min-w-0 items-center gap-1 md:contents">
+        <div className="hidden shrink-0 items-center gap-1 md:order-3 md:flex">
+          <button
+            type="button"
+            aria-pressed={filterMode === "exact"}
+            className={chipButtonClass(filterMode === "exact")}
+            onClick={() =>
+              onFilterModeChange(filterMode === "exact" ? "fuzzy" : "exact")
+            }
+          >
+            {filterMode === "exact" ? t("filterExact") : t("filterFuzzy")}
+          </button>
+          {scopes.map((scope) => (
+            <button
+              key={scope}
+              type="button"
+              aria-pressed={filterScope === scope}
+              className={chipButtonClass(filterScope === scope)}
+              onClick={() => onFilterScopeChange(scope)}
+            >
+              {scopeLabels[scope]}
+            </button>
+          ))}
+        </div>
+
+        <Select value={currentFileId} onValueChange={onFileChange}>
+          <SelectTrigger className="h-[44px]! min-w-0 flex-1 px-2 text-xs md:order-4 md:h-8! md:w-32 md:flex-none lg:w-36 xl:w-44">
+            <SelectValue
+              placeholder={t("fileLabel")}
+              className="truncate"
+            />
+          </SelectTrigger>
+          <SelectContent>
+            {files.map((f) => (
+              <SelectItem key={f.id} value={f.id} className="text-xs">
+                {f.title}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={model}
+          onValueChange={(v) => setModel(v as TargetModel)}
+        >
+          <SelectTrigger
+            className="h-[44px]! w-[84px] shrink-0 px-1.5 text-xs md:order-5 md:h-8! md:w-24 lg:w-28"
+            aria-label={t("modelLabel")}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="novelai" className="text-xs">
+              NovelAI
+            </SelectItem>
+            <SelectItem value="comfyui" className="text-xs">
+              ComfyUI
+            </SelectItem>
+          </SelectContent>
+        </Select>
+
+        {model === "comfyui" && (
+          <div className="hidden shrink-0 items-center gap-1 md:order-6 md:flex">
+            <Select
+              value={weightMode}
+              onValueChange={(v) => setWeightMode(v as WeightMode)}
+            >
+              <SelectTrigger
+                className="h-8 w-24 text-xs"
+                aria-label={t("weightMode")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(["default", "anima"] as WeightMode[]).map((mode) => (
+                  <SelectItem key={mode} value={mode} className="text-xs">
+                    {weightModeLabels[mode]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Popover open={weightHelpOpen} onOpenChange={setWeightHelpOpen}>
+              <PopoverAnchor asChild>
+                <button
+                  type="button"
+                  aria-label={t("weightMode")}
+                  title={t("weightMode")}
+                  aria-haspopup="dialog"
+                  aria-expanded={weightHelpOpen}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-none text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  onFocus={() => setWeightHelpOpen(true)}
+                  onClick={() => setWeightHelpOpen(true)}
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                </button>
+              </PopoverAnchor>
+              <PopoverContent
+                side="bottom"
+                align="end"
+                className="w-64 max-w-[calc(100vw-2rem)]"
+              >
+                <p className="break-words text-xs">
+                  {t("weightModeAnimaHelp")}
+                </p>
+              </PopoverContent>
+            </Popover>
+          </div>
         )}
-      </Button>
+
+        <div className="flex shrink-0 items-center gap-0.5 md:order-7">
+          {matchCount > 0 ? (
+            <>
+              <span
+                aria-live="polite"
+                className="min-w-[1.75em] whitespace-nowrap px-0.5 text-center text-[11px] tabular-nums text-muted-foreground"
+              >
+                {activeMatchIndex >= 0
+                  ? `${activeMatchIndex + 1}/${matchCount}`
+                  : `${matchCount}`}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-[44px] w-[44px] shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:h-6 md:w-6"
+                onClick={onPrevMatch}
+                aria-label={t("prevMatch")}
+                title={t("prevMatch")}
+              >
+                <ChevronUp className="h-4 w-4 md:h-3 md:w-3" />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-[44px] w-[44px] shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:h-6 md:w-6"
+                onClick={onNextMatch}
+                aria-label={t("nextMatch")}
+                title={t("nextMatch")}
+              >
+                <ChevronDown className="h-4 w-4 md:h-3 md:w-3" />
+              </Button>
+            </>
+          ) : filterQuery ? (
+            <span
+              role="status"
+              className="whitespace-nowrap text-[11px] text-muted-foreground"
+            >
+              {t("noResults")}
+            </span>
+          ) : null}
+        </div>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="hidden h-8 w-8 shrink-0 focus-visible:ring-2 focus-visible:ring-ring md:order-8 md:inline-flex"
+          aria-label={t("toggleTheme")}
+          title={t("toggleTheme")}
+          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+        >
+          {mounted ? (
+            theme === "dark" ? (
+              <Sun className="h-4 w-4" />
+            ) : (
+              <Moon className="h-4 w-4" />
+            )
+          ) : (
+            <Sun className="h-4 w-4" />
+          )}
+        </Button>
+      </div>
+
+      <PromptSettingsSheet
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        returnFocusRef={settingsButtonRef}
+        filterScope={filterScope}
+        onFilterScopeChange={onFilterScopeChange}
+        filterMode={filterMode}
+        onFilterModeChange={onFilterModeChange}
+      />
     </header>
   )
 }

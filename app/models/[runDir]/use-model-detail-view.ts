@@ -1,0 +1,384 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import type { SavedScrollAnchor } from "@/components/comfyui/virtual-grid-types";
+import type { FocusOriginHandle } from "@/components/comfyui/use-grid-focus-restore";
+
+export const MODEL_DETAIL_VIEW_PREFS_STORAGE_KEY =
+  "sd-style-lab:model-detail-view:v1";
+
+/**
+ * 容器内容宽度（px）断点：< 720 视为窄屏单列，>= 720 视为宽屏矩阵。
+ * 768px 平板竖屏扣除 <main class="p-2"> 左右各 8px 后仍为 752px，落在宽屏桶。
+ */
+export const MODEL_DETAIL_CONTAINER_BREAKPOINT = 720;
+
+export const GRID_TOOLS_LEGACY_STORAGE_KEY = "sd-style-lab:grid-tools-open";
+
+export type ContainerWidthBucket = "narrow" | "wide";
+export type ModelDetailViewMode = "single" | "matrix";
+
+export type WidthBucketChangeInfo = {
+  prevBucket: ContainerWidthBucket;
+  nextBucket: ContainerWidthBucket;
+  prevMode: ModelDetailViewMode;
+  nextMode: ModelDetailViewMode;
+  nextToolsOpen: boolean;
+  nextContainerWidth: number;
+};
+
+export type StoredModelDetailViewPrefs = {
+  version: 1;
+  narrow?: ModelDetailViewMode;
+  wide?: ModelDetailViewMode;
+  narrowToolsOpen?: boolean;
+  wideToolsOpen?: boolean;
+};
+
+const useIsomorphicLayoutEffect =
+  typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+function isViewMode(value: unknown): value is ModelDetailViewMode {
+  return value === "single" || value === "matrix";
+}
+
+export function classifyContainerWidth(width: number): ContainerWidthBucket {
+  return width < MODEL_DETAIL_CONTAINER_BREAKPOINT ? "narrow" : "wide";
+}
+
+export function getDefaultViewModeForBucket(
+  bucket: ContainerWidthBucket
+): ModelDetailViewMode {
+  return bucket === "narrow" ? "single" : "matrix";
+}
+
+export function readStoredModelDetailViewPrefs(): StoredModelDetailViewPrefs {
+  if (typeof window === "undefined") {
+    return { version: 1 };
+  }
+  try {
+    const raw = window.localStorage.getItem(
+      MODEL_DETAIL_VIEW_PREFS_STORAGE_KEY
+    );
+    if (!raw) return { version: 1 };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { version: 1 };
+    }
+    const record = parsed as Record<string, unknown>;
+    const prefs: StoredModelDetailViewPrefs = { version: 1 };
+    if (isViewMode(record.narrow)) prefs.narrow = record.narrow;
+    if (isViewMode(record.wide)) prefs.wide = record.wide;
+    if (typeof record.narrowToolsOpen === "boolean") {
+      prefs.narrowToolsOpen = record.narrowToolsOpen;
+    }
+    if (typeof record.wideToolsOpen === "boolean") {
+      prefs.wideToolsOpen = record.wideToolsOpen;
+    }
+    return prefs;
+  } catch {
+    return { version: 1 };
+  }
+}
+
+export function writeStoredModelDetailViewPrefs(
+  prefs: StoredModelDetailViewPrefs
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      MODEL_DETAIL_VIEW_PREFS_STORAGE_KEY,
+      JSON.stringify({ ...prefs, version: 1 })
+    );
+  } catch {
+    // localStorage 不可用时静默忽略
+  }
+}
+
+export function readLegacyWideToolsOpen(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.localStorage.getItem(GRID_TOOLS_LEGACY_STORAGE_KEY) === "true"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function writeLegacyWideToolsOpen(open: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      GRID_TOOLS_LEGACY_STORAGE_KEY,
+      open ? "true" : "false"
+    );
+  } catch {
+    // localStorage 不可用时静默忽略
+  }
+}
+
+export type UseModelDetailViewControllerOptions = {
+  containerRef: RefObject<HTMLDivElement | null>;
+  xCount: number;
+  onBeforeWidthBucketChange?: (info: WidthBucketChangeInfo) => void;
+};
+
+export type ModelDetailViewController = {
+  hydrated: boolean;
+  containerWidth: number | null;
+  widthBucket: ContainerWidthBucket;
+  isNarrow: boolean;
+  viewMode: ModelDetailViewMode;
+  setViewMode: (mode: ModelDetailViewMode) => void;
+  activeXIndex: number;
+  setActiveXIndex: (nextIndex: number) => void;
+  stepActiveXIndex: (delta: -1 | 1) => void;
+  toolsOpen: boolean;
+  setToolsOpen: (nextOpen: boolean) => void;
+};
+
+export type ModelDetailNavigationSource =
+  | "hash"
+  | "jump"
+  | "search"
+  | "favorite"
+  | "viewer";
+
+export type ModelDetailBrowseSnapshot = {
+  anchor: SavedScrollAnchor | null;
+  yIndex: number | null;
+  lineNumber: number | null;
+  activeXIndex: number;
+  viewMode: ModelDetailViewMode;
+  scrollLeft: number;
+};
+
+export type ModelDetailNavigationHandle = {
+  captureSnapshot: () => ModelDetailBrowseSnapshot;
+  restoreSnapshot: (
+    snapshot: ModelDetailBrowseSnapshot,
+    options?: {
+      highlight?: boolean;
+      syncUrl?: boolean;
+      focusHandle?: FocusOriginHandle | null;
+    },
+  ) => void;
+  navigateToLine: (
+    lineNumber: number,
+    options?: {
+      sceneIndex?: number | null;
+      source?: ModelDetailNavigationSource;
+      highlight?: boolean;
+      syncUrl?: boolean;
+      closeMobileDrawer?: boolean;
+      rowOffsetRatio?: number;
+      scrollLeft?: number | null;
+    },
+  ) => boolean;
+  setSceneIndex: (
+    sceneIndex: number,
+    options?: { syncUrl?: boolean },
+  ) => void;
+  captureFocus: (explicitTrigger?: HTMLElement | null) => FocusOriginHandle;
+  restoreFocus: (
+    handle: FocusOriginHandle | null,
+    fallback?: HTMLElement | null,
+  ) => void;
+};
+
+export function useModelDetailViewController({
+  containerRef,
+  xCount,
+  onBeforeWidthBucketChange,
+}: UseModelDetailViewControllerOptions): ModelDetailViewController {
+  const [hydrated, setHydrated] = useState(false);
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
+  const [prefs, setPrefs] = useState<StoredModelDetailViewPrefs>({
+    version: 1,
+  });
+  const [rawActiveXIndex, setRawActiveXIndex] = useState(0);
+  const [wideToolsLegacyFallback, setWideToolsLegacyFallback] = useState(false);
+
+  const widthBucket: ContainerWidthBucket =
+    containerWidth !== null ? classifyContainerWidth(containerWidth) : "wide";
+  const isNarrow = widthBucket === "narrow";
+  const viewMode: ModelDetailViewMode =
+    prefs[widthBucket] ?? getDefaultViewModeForBucket(widthBucket);
+
+  const hydratedRef = useRef(hydrated);
+  const containerWidthRef = useRef<number | null>(containerWidth);
+  const prefsRef = useRef(prefs);
+  const widthBucketRef = useRef(widthBucket);
+  const viewModeRef = useRef(viewMode);
+  const wideToolsLegacyFallbackRef = useRef(wideToolsLegacyFallback);
+  const onBeforeWidthBucketChangeRef = useRef(onBeforeWidthBucketChange);
+
+  useIsomorphicLayoutEffect(() => {
+    hydratedRef.current = hydrated;
+    containerWidthRef.current = containerWidth;
+    prefsRef.current = prefs;
+    widthBucketRef.current = widthBucket;
+    viewModeRef.current = viewMode;
+    wideToolsLegacyFallbackRef.current = wideToolsLegacyFallback;
+    onBeforeWidthBucketChangeRef.current = onBeforeWidthBucketChange;
+  });
+
+  const measureContainer = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const nextWidth = el.getBoundingClientRect().width || el.clientWidth;
+    if (!Number.isFinite(nextWidth)) return;
+
+    const prevWidth = containerWidthRef.current;
+    if (
+      prevWidth !== null &&
+      classifyContainerWidth(prevWidth) === classifyContainerWidth(nextWidth) &&
+      Math.abs(nextWidth - prevWidth) < 1
+    ) {
+      return;
+    }
+
+    if (hydratedRef.current) {
+      const nextBucket = classifyContainerWidth(nextWidth);
+      if (nextBucket !== widthBucketRef.current) {
+        const prevBucket = widthBucketRef.current;
+        const prevMode = viewModeRef.current;
+        const nextMode =
+          prefsRef.current[nextBucket] ??
+          getDefaultViewModeForBucket(nextBucket);
+        const nextToolsOpen =
+          nextBucket === "narrow"
+            ? (prefsRef.current.narrowToolsOpen ?? false)
+            : (prefsRef.current.wideToolsOpen ??
+              wideToolsLegacyFallbackRef.current);
+        onBeforeWidthBucketChangeRef.current?.({
+          prevBucket,
+          nextBucket,
+          prevMode,
+          nextMode,
+          nextToolsOpen,
+          nextContainerWidth: nextWidth,
+        });
+        widthBucketRef.current = nextBucket;
+        viewModeRef.current = nextMode;
+      }
+    }
+
+    containerWidthRef.current = nextWidth;
+    setContainerWidth(nextWidth);
+  }, [containerRef]);
+
+  useIsomorphicLayoutEffect(() => {
+    const storedPrefs = readStoredModelDetailViewPrefs();
+    prefsRef.current = storedPrefs;
+    setPrefs(storedPrefs);
+    const legacyWideToolsOpen = readLegacyWideToolsOpen();
+    wideToolsLegacyFallbackRef.current = legacyWideToolsOpen;
+    setWideToolsLegacyFallback(legacyWideToolsOpen);
+    measureContainer();
+    hydratedRef.current = true;
+    setHydrated(true);
+  }, [measureContainer]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      measureContainer();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [containerRef, measureContainer]);
+
+  useEffect(() => {
+    window.addEventListener("resize", measureContainer);
+    return () => window.removeEventListener("resize", measureContainer);
+  }, [measureContainer]);
+
+  const setViewMode = useCallback(
+    (mode: ModelDetailViewMode) => {
+      const next: StoredModelDetailViewPrefs = {
+        ...prefsRef.current,
+        version: 1,
+        [widthBucket]: mode,
+      };
+      prefsRef.current = next;
+      setPrefs(next);
+      if (hydratedRef.current) {
+        writeStoredModelDetailViewPrefs(next);
+      }
+    },
+    [widthBucket]
+  );
+
+  const toolsOpen = isNarrow
+    ? (prefs.narrowToolsOpen ?? false)
+    : (prefs.wideToolsOpen ?? wideToolsLegacyFallback);
+
+  const setToolsOpen = useCallback(
+    (nextOpen: boolean) => {
+      const next: StoredModelDetailViewPrefs = isNarrow
+        ? { ...prefsRef.current, version: 1, narrowToolsOpen: nextOpen }
+        : { ...prefsRef.current, version: 1, wideToolsOpen: nextOpen };
+      prefsRef.current = next;
+      setPrefs(next);
+      if (hydratedRef.current) {
+        writeStoredModelDetailViewPrefs(next);
+        if (!isNarrow) {
+          writeLegacyWideToolsOpen(nextOpen);
+        }
+      }
+    },
+    [isNarrow]
+  );
+
+  const safeXCount =
+    Number.isFinite(xCount) && xCount > 0 ? Math.floor(xCount) : 0;
+  const activeXIndex =
+    safeXCount > 0
+      ? Math.min(Math.max(0, rawActiveXIndex), safeXCount - 1)
+      : 0;
+
+  const setActiveXIndex = useCallback(
+    (nextIndex: number) => {
+      const max = Math.max(0, safeXCount - 1);
+      const clamped = Math.min(Math.max(0, nextIndex), max);
+      setRawActiveXIndex(clamped);
+    },
+    [safeXCount]
+  );
+
+  const stepActiveXIndex = useCallback(
+    (delta: -1 | 1) => {
+      setRawActiveXIndex((prev) => {
+        const max = Math.max(0, safeXCount - 1);
+        const base =
+          safeXCount > 0 ? Math.min(Math.max(0, prev), max) : 0;
+        return Math.min(Math.max(0, base + delta), max);
+      });
+    },
+    [safeXCount]
+  );
+
+  return {
+    hydrated,
+    containerWidth,
+    widthBucket,
+    isNarrow,
+    viewMode,
+    setViewMode,
+    activeXIndex,
+    setActiveXIndex,
+    stepActiveXIndex,
+    toolsOpen,
+    setToolsOpen,
+  };
+}

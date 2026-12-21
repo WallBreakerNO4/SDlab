@@ -17,7 +17,7 @@ export function PromptRenderer({
   className,
 }: PromptRendererProps) {
   return (
-    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+    <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-1.5", className)}>
       {nodes.map((node, index) => {
         const nodePath = `${pathPrefix}-${index}`
         if (node.type === "tag") {

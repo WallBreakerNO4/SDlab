@@ -156,7 +156,7 @@ export function PromptEntryList({
     <div
       ref={parentRef}
       data-prompt-list
-      className="h-full overflow-y-auto"
+      className="min-h-0 min-w-0 h-full overflow-y-auto"
       style={{ contain: "strict" }}
     >
       <div
@@ -178,7 +178,7 @@ export function PromptEntryList({
                 data-section-title={item.title}
                 ref={virtualizer.measureElement}
                 className={cn(
-                  "px-4 py-1.5 text-xs font-semibold text-muted-foreground bg-muted/60 border-b border-border/50",
+                  "min-w-0 break-words px-4 py-1.5 text-xs font-semibold text-muted-foreground bg-muted/60 border-b border-border/50",
                   activeSection === item.title && "text-primary bg-primary/5"
                 )}
                 style={{
@@ -200,7 +200,7 @@ export function PromptEntryList({
               data-index={virtualItem.index}
               data-entry-id={item.entry.id}
               ref={virtualizer.measureElement}
-              className="px-4 py-2"
+              className="min-w-0 px-4 py-2"
               style={{
                 position: "absolute",
                 top: 0,
