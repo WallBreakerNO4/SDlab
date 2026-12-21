@@ -4,10 +4,10 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from "react";
-import type { User } from "@supabase/supabase-js";
 
 import { useAuth } from "@/components/auth-provider";
 import { resolveEffectiveViewerShowNsfw } from "@/lib/viewer-nsfw-cookie";
@@ -17,6 +17,11 @@ type UserPreferencesContextValue = {
   showNsfw: boolean;
   setShowNsfw: (value: boolean) => Promise<void>;
   nsfwEnabled: boolean;
+};
+
+type PreferenceOverride = {
+  userId: string;
+  showNsfw: boolean;
 };
 
 const UserPreferencesContext =
@@ -41,35 +46,58 @@ export function UserPreferencesProvider({
 }) {
   const { user } = useAuth();
   const nsfwEnabled = isNsfwEnabled();
+  const [initialUserId] = useState<string | null>(() => user?.id ?? null);
+  const [preferenceOverride, setPreferenceOverride] =
+    useState<PreferenceOverride | null>(null);
+  const userId = user?.id ?? null;
 
-  return (
-    <UserPreferencesProviderState
-      key={user?.id ?? "anonymous"}
-      user={user}
-      nsfwEnabled={nsfwEnabled}
-      initialShowNsfw={user && nsfwEnabled ? initialShowNsfw : false}
-    >
-      {children}
-    </UserPreferencesProviderState>
-  );
-}
+  useEffect(() => {
+    if (!userId || !nsfwEnabled) return;
+    if (userId === initialUserId) return;
+    const targetUserId = userId;
 
-function UserPreferencesProviderState({
-  children,
-  initialShowNsfw,
-  nsfwEnabled,
-  user,
-}: {
-  children: React.ReactNode;
-  initialShowNsfw: boolean;
-  nsfwEnabled: boolean;
-  user: User | null;
-}) {
-  const [showNsfw, setShowNsfwState] = useState(
-    nsfwEnabled ? initialShowNsfw : false,
-  );
+    let cancelled = false;
+    const controller = new AbortController();
+
+    async function syncPreference() {
+      try {
+        const res = await fetch("/api/viewer/preferences/nsfw", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const payload: unknown = await res.json();
+        if (cancelled) return;
+        if (typeof payload !== "object" || payload === null) return;
+        const showNsfw =
+          (payload as { show_nsfw?: unknown }).show_nsfw === true;
+        setPreferenceOverride((current) =>
+          current?.userId === targetUserId
+            ? current
+            : { userId: targetUserId, showNsfw },
+        );
+      } catch {
+        // Ignore aborted or failed syncs; the safe default stays false.
+      }
+    }
+
+    void syncPreference();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [initialUserId, nsfwEnabled, userId]);
+
+  let rawShowNsfw = false;
+  if (user && nsfwEnabled) {
+    if (preferenceOverride?.userId === user.id) {
+      rawShowNsfw = preferenceOverride.showNsfw;
+    } else if (user.id === initialUserId) {
+      rawShowNsfw = initialShowNsfw;
+    }
+  }
   const effectiveShowNsfw = resolveEffectiveViewerShowNsfw(
-    showNsfw,
+    rawShowNsfw,
     Boolean(user),
     nsfwEnabled,
   );
@@ -91,9 +119,9 @@ function UserPreferencesProviderState({
         throw new Error("Failed to update NSFW preference");
       }
 
-      setShowNsfwState(value);
+      setPreferenceOverride({ userId: user.id, showNsfw: value });
     },
-    [nsfwEnabled, user],
+    [nsfwEnabled, setPreferenceOverride, user],
   );
 
   const value = useMemo(

@@ -12,8 +12,10 @@ import {
   type BlindSessionState,
   type BlindSubmissionKind,
   type BlindTestMode,
+  type BlindViewerVisibility,
   type StableImageId,
 } from "./types";
+import { isVisibilityNarrower, isVisibilityWider } from "./visibility";
 
 export type { BlindPickingFlowState } from "./types";
 
@@ -36,13 +38,23 @@ function cloneStableImageId(id: StableImageId): StableImageId {
   };
 }
 
+export interface CreateBlindSessionOptions {
+  excludeNsfwInSession?: boolean;
+}
+
 export function createInitialBlindSession(
   mode: BlindTestMode = "free",
   targetRunDir: string | null = null,
+  options?: CreateBlindSessionOptions,
 ): BlindSessionState {
+  const excludeNsfwField =
+    options?.excludeNsfwInSession === undefined
+      ? {}
+      : { exclude_nsfw_in_session: options.excludeNsfwInSession };
   return {
     mode,
     target_run_dir: mode === "model" ? targetRunDir : null,
+    ...excludeNsfwField,
     submissions: [],
     shown_image_keys: [],
     shown_style_keys: [],
@@ -223,6 +235,9 @@ export function recomputeBlindSessionFromSubmissions(
   return {
     mode: base.mode,
     target_run_dir: base.target_run_dir,
+    ...(base.exclude_nsfw_in_session !== undefined
+      ? { exclude_nsfw_in_session: base.exclude_nsfw_in_session }
+      : {}),
     submissions: clonedSubmissions,
     shown_image_keys: shownImageKeys,
     shown_style_keys: shownStyleKeys,
@@ -235,9 +250,10 @@ export function recomputeBlindSessionFromSubmissions(
 export function createInitialPickingFlow(
   mode: BlindTestMode = "free",
   targetRunDir: string | null = null,
+  options?: CreateBlindSessionOptions,
 ): BlindPickingFlowState {
   return {
-    session: createInitialBlindSession(mode, targetRunDir),
+    session: createInitialBlindSession(mode, targetRunDir, options),
     current_group: null,
     selected_slots: [],
     exhausted: false,
@@ -353,6 +369,98 @@ export function lockBlindFlowAsRevealed(
     is_editing_previous: false,
     stashed_next_group: null,
     stashed_exhausted: false,
+  };
+}
+
+export interface BlindVisibilityTransitionResult {
+  nextFlow: BlindPickingFlowState;
+  droppedCurrentGroup: boolean;
+  droppedStashedNextGroup: boolean;
+  clearedExhausted: boolean;
+}
+
+export function reconcileFlowForVisibilityChange(
+  flow: BlindPickingFlowState,
+  options: {
+    previousVisibility: BlindViewerVisibility;
+    nextVisibility: BlindViewerVisibility;
+    currentGroupVisibility: BlindViewerVisibility | null;
+    stashedGroupVisibility: BlindViewerVisibility | null;
+  },
+): BlindVisibilityTransitionResult {
+  if (isBlindFlowRevealed(flow)) {
+    return {
+      nextFlow: flow,
+      droppedCurrentGroup: false,
+      droppedStashedNextGroup: false,
+      clearedExhausted: false,
+    };
+  }
+
+  const {
+    previousVisibility,
+    nextVisibility,
+    currentGroupVisibility,
+    stashedGroupVisibility,
+  } = options;
+  let nextFlow = flow;
+  let droppedStashedNextGroup = false;
+  let droppedCurrentGroup = false;
+  let clearedExhausted = false;
+
+  if (nextFlow.stashed_next_group !== null) {
+    const narrowed =
+      stashedGroupVisibility !== null &&
+      isVisibilityNarrower(nextVisibility, stashedGroupVisibility);
+    const exposesPrivateToPublic =
+      nextVisibility === "public" &&
+      nextFlow.stashed_next_group.candidates.some(
+        (candidate) => candidate.image.is_private,
+      );
+    if (narrowed || exposesPrivateToPublic) {
+      nextFlow = {
+        ...nextFlow,
+        stashed_next_group: null,
+        stashed_exhausted: false,
+      };
+      droppedStashedNextGroup = true;
+    }
+  }
+
+  if (!flow.is_editing_previous && nextFlow.current_group !== null) {
+    const narrowed =
+      currentGroupVisibility !== null &&
+      isVisibilityNarrower(nextVisibility, currentGroupVisibility);
+    const exposesPrivateToPublic =
+      nextVisibility === "public" &&
+      nextFlow.current_group.candidates.some(
+        (candidate) => candidate.image.is_private,
+      );
+    if (narrowed || exposesPrivateToPublic) {
+      nextFlow = {
+        ...nextFlow,
+        current_group: null,
+        selected_slots: [],
+      };
+      droppedCurrentGroup = true;
+    }
+  }
+
+  if (isVisibilityWider(nextVisibility, previousVisibility)) {
+    if (nextFlow.exhausted === true) {
+      nextFlow = { ...nextFlow, exhausted: false };
+      clearedExhausted = true;
+    }
+    if (nextFlow.stashed_exhausted === true) {
+      nextFlow = { ...nextFlow, stashed_exhausted: false };
+    }
+  }
+
+  return {
+    nextFlow,
+    droppedCurrentGroup,
+    droppedStashedNextGroup,
+    clearedExhausted,
   };
 }
 

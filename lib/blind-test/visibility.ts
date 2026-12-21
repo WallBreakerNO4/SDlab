@@ -31,6 +31,63 @@ export function resolveBlindVisibility(options: {
   return "auth_sfw";
 }
 
+export function shouldShowSessionNsfwToggle(options: {
+  isAuthenticated: boolean;
+  globalShowNsfw: boolean;
+  nsfwEnabled: boolean;
+}): boolean {
+  return (
+    options.isAuthenticated === true &&
+    options.globalShowNsfw === true &&
+    options.nsfwEnabled === true
+  );
+}
+
+export function getBlindVisibilityRank(
+  visibility: BlindViewerVisibility,
+): number {
+  if (visibility === "public") return 0;
+  if (visibility === "auth_sfw") return 1;
+  return 2;
+}
+
+export function isVisibilityNarrower(
+  next: BlindViewerVisibility,
+  previous: BlindViewerVisibility,
+): boolean {
+  return getBlindVisibilityRank(next) < getBlindVisibilityRank(previous);
+}
+
+export function isVisibilityWider(
+  next: BlindViewerVisibility,
+  previous: BlindViewerVisibility,
+): boolean {
+  return getBlindVisibilityRank(next) > getBlindVisibilityRank(previous);
+}
+
+export function parseExcludeNsfwQueryParam(
+  input: string | URL | URLSearchParams,
+): boolean {
+  let params: URLSearchParams;
+  if (input instanceof URLSearchParams) {
+    params = input;
+  } else if (input instanceof URL) {
+    params = input.searchParams;
+  } else if (typeof input === "string") {
+    try {
+      params = new URL(input, "http://localhost").searchParams;
+    } catch {
+      params = new URLSearchParams(input);
+    }
+  } else {
+    params = new URLSearchParams(String(input));
+  }
+  const raw = params.get("excludeNsfw");
+  if (raw === null) return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
 export function isRunEligibleForBlindTest(options: {
   hasViewIndex: boolean;
   status: unknown;

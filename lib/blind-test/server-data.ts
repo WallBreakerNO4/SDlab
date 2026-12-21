@@ -50,6 +50,7 @@ import {
   filterEligiblePool,
   isRunEligibleForBlindTest,
   normalizeSubjectKey,
+  parseExcludeNsfwQueryParam,
   resolveBlindVisibility,
   selectVisibleImageVariants,
 } from "./visibility";
@@ -580,6 +581,9 @@ class BlindMediaUrlBuilder {
     candidate: BlindRawCellCandidate,
     ref: BlindImageVariantRef,
   ): string {
+    if (ref.bucket === "private" && this.visibility === "public") {
+      throw new Error("Private media is not allowed for public visibility");
+    }
     if (ref.bucket === "public") {
       return publicObjectUrl(ref.key);
     }
@@ -626,7 +630,12 @@ export async function getBlindCatalog(
   request: Request,
 ): Promise<BlindCatalogResponse> {
   const supabase = await createSupabaseAuthClient();
-  const viewer = await resolveViewerContext(supabase, request, false);
+  const excludeNsfwInSession = parseExcludeNsfwQueryParam(request.url);
+  const viewer = await resolveViewerContext(
+    supabase,
+    request,
+    excludeNsfwInSession,
+  );
   const data = await loadBlindSourceData(
     supabase,
     viewer.viewerVariant,

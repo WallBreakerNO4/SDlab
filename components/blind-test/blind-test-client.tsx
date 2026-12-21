@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslations } from "next-intl";
 
 import { AuthLoginDialog } from "@/components/auth-login-dialog";
@@ -13,6 +20,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { useUserPreferences } from "@/components/user-preferences-provider";
 import {
   isComboFavorited,
   type BlindResultProtectedAction,
@@ -28,6 +36,7 @@ import {
   createInitialPickingFlow,
   isBlindFlowRevealed,
   lockBlindFlowAsRevealed,
+  reconcileFlowForVisibilityChange,
   rollbackToPreviousGroup,
   togglePickingSlot,
 } from "@/lib/blind-test/session";
@@ -70,12 +79,17 @@ import {
   type BlindYPromptParts,
   type StableImageId,
 } from "@/lib/blind-test/types";
+import {
+  resolveBlindVisibility,
+  shouldShowSessionNsfwToggle,
+} from "@/lib/blind-test/visibility";
 
 import { cn } from "@/lib/utils";
 
 import { BlindTestModelSelector } from "./blind-test-model-selector";
 import { BlindTestResultActions } from "./blind-test-result-actions";
 import { BlindTestResults } from "./blind-test-results";
+import { BlindTestSessionScope } from "./blind-test-session-scope";
 import { BlindTestStage } from "./blind-test-stage";
 import { BlindTestStart } from "./blind-test-start";
 import { BlindTestSummary } from "./blind-test-summary";
@@ -83,6 +97,10 @@ import { useBlindTestFavorites } from "./use-blind-test-favorites";
 
 type BlindTestPhase = "start" | "picking" | "summary" | "results";
 type CatalogStatus = "loading" | "ready" | "error";
+type DrawOutcome =
+  | { status: "ok"; draw: BlindDrawResponse }
+  | { status: "stale" }
+  | { status: "error" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -322,6 +340,8 @@ export function BlindTestClient() {
   const t = useTranslations("blindTest");
   const { user } = useAuth();
   const isAuthenticated = user !== null;
+  const userId = user?.id ?? null;
+  const { showNsfw, nsfwEnabled } = useUserPreferences();
   const {
     favoriteKeys,
     isLoading: isFavoritesLoading,
@@ -347,6 +367,8 @@ export function BlindTestClient() {
   const [catalog, setCatalog] = useState<BlindCatalogResponse | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>("loading");
   const [catalogReloadKey, setCatalogReloadKey] = useState(0);
+  const [excludeNsfwForNextSession, setExcludeNsfwForNextSession] =
+    useState(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [isRevealing, setIsRevealing] = useState(false);
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
@@ -391,13 +413,32 @@ export function BlindTestClient() {
     };
   }, [identity, identityKey]);
 
+  const flowRef = useRef(flow);
+  const catalogRef = useRef<BlindCatalogResponse | null>(null);
+  const currentGroupVisibilityRef = useRef<BlindViewerVisibility | null>(null);
+  const stashedGroupVisibilityRef = useRef<BlindViewerVisibility | null>(null);
+  const lastSubmittedGroupVisibilityRef =
+    useRef<BlindViewerVisibility | null>(null);
+  const lastKnownVisibilityRef = useRef<BlindViewerVisibility | null>(null);
+  const drawRequestSeqRef = useRef(0);
+  const lastUserIdRef = useRef<string | null>(userId);
+  const lastShowNsfwRef = useRef<boolean>(showNsfw);
+
+  const commitFlow = useCallback((nextFlow: BlindPickingFlowState) => {
+    flowRef.current = nextFlow;
+    setFlow(nextFlow);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
 
     async function loadCatalog() {
       try {
-        const response = await fetch("/api/blind-test/catalog", {
+        const catalogUrl = excludeNsfwForNextSession
+          ? "/api/blind-test/catalog?excludeNsfw=1"
+          : "/api/blind-test/catalog";
+        const response = await fetch(catalogUrl, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -407,10 +448,21 @@ export function BlindTestClient() {
           throw new Error("catalog_invalid_payload");
         }
         if (cancelled) return;
+        catalogRef.current = payload;
         setCatalog(payload);
         setCatalogStatus("ready");
+        if (
+          !shouldShowSessionNsfwToggle({
+            isAuthenticated: payload.is_authenticated,
+            globalShowNsfw: payload.global_show_nsfw,
+            nsfwEnabled: payload.nsfw_enabled,
+          })
+        ) {
+          setExcludeNsfwForNextSession(false);
+        }
       } catch {
         if (cancelled) return;
+        catalogRef.current = null;
         setCatalog(null);
         setCatalogStatus("error");
       }
@@ -421,7 +473,7 @@ export function BlindTestClient() {
       cancelled = true;
       controller.abort();
     };
-  }, [catalogReloadKey]);
+  }, [catalogReloadKey, excludeNsfwForNextSession]);
 
   function persistInProgress(
     nextFlow: BlindPickingFlowState,
@@ -453,32 +505,176 @@ export function BlindTestClient() {
     }
   }
 
-  async function requestDraw(
-    state: BlindSessionState,
-    groupIndex: number,
-  ): Promise<BlindDrawResponse | null> {
-    const body = buildBlindDrawRequest(state, groupIndex);
-
-    try {
-      const response = await fetch("/api/blind-test/draw", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify(body),
+  const requestDraw = useCallback(
+    async (
+      state: BlindSessionState,
+      groupIndex: number,
+    ): Promise<DrawOutcome> => {
+      const requestSeq = drawRequestSeqRef.current + 1;
+      drawRequestSeqRef.current = requestSeq;
+      const excludeNsfwInSession = Boolean(
+        state.exclude_nsfw_in_session ?? excludeNsfwInSessionRef.current,
+      );
+      const body = buildBlindDrawRequest(state, groupIndex, {
+        excludeNsfwInSession,
       });
-      if (!response.ok) return null;
-      const payload: unknown = await response.json();
-      return parseBlindDrawResponse(payload);
-    } catch {
-      return null;
+
+      try {
+        const response = await fetch("/api/blind-test/draw", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify(body),
+        });
+        if (requestSeq !== drawRequestSeqRef.current) {
+          return { status: "stale" };
+        }
+        if (!response.ok) return { status: "error" };
+        const payload: unknown = await response.json();
+        if (requestSeq !== drawRequestSeqRef.current) {
+          return { status: "stale" };
+        }
+        const draw = parseBlindDrawResponse(payload);
+        if (!draw) return { status: "error" };
+
+        lastKnownVisibilityRef.current = draw.viewer_variant;
+        currentGroupVisibilityRef.current = draw.exhausted
+          ? null
+          : draw.viewer_variant;
+
+        const currentCatalog = catalogRef.current;
+        if (
+          currentCatalog &&
+          draw.viewer_variant !== currentCatalog.viewer_variant
+        ) {
+          const sessionExcluded = excludeNsfwInSession;
+          const expectedNarrowedVariant = resolveBlindVisibility({
+            isAuthenticated: currentCatalog.is_authenticated,
+            globalShowNsfw: currentCatalog.global_show_nsfw,
+            nsfwEnabled: currentCatalog.nsfw_enabled,
+            excludeNsfwInSession: true,
+          });
+          const isExpectedSessionNarrowing =
+            sessionExcluded &&
+            draw.viewer_variant === expectedNarrowedVariant &&
+            expectedNarrowedVariant !== currentCatalog.viewer_variant;
+          if (!isExpectedSessionNarrowing) {
+            setCatalogReloadKey((key) => key + 1);
+          }
+        }
+
+        return { status: "ok", draw };
+      } catch {
+        if (requestSeq !== drawRequestSeqRef.current) {
+          return { status: "stale" };
+        }
+        return { status: "error" };
+      }
+    },
+    [],
+  );
+
+  const redrawCurrentGroup = useCallback(
+    async (session: BlindSessionState) => {
+      setIsDrawing(true);
+      setErrorMessage(null);
+      const outcome = await requestDraw(session, session.submissions.length);
+      if (outcome.status === "stale") return;
+      if (outcome.status === "error") {
+        setErrorMessage(t("drawError"));
+        setIsDrawing(false);
+        return;
+      }
+      const base = flowRef.current;
+      commitFlow(
+        outcome.draw.exhausted
+          ? applyExhaustedDraw(base)
+          : applyDrawnGroup(base, outcome.draw.group),
+      );
+      setIsDrawing(false);
+    },
+    [commitFlow, requestDraw, t],
+  );
+
+  useEffect(() => {
+    if (userId === lastUserIdRef.current && showNsfw === lastShowNsfwRef.current) {
+      return;
     }
-  }
+    lastUserIdRef.current = userId;
+    lastShowNsfwRef.current = showNsfw;
+
+    queueMicrotask(() => {
+      setCatalogReloadKey((key) => key + 1);
+      if (!userId || !showNsfw || !nsfwEnabled) {
+        setExcludeNsfwForNextSession(false);
+      }
+    });
+
+    const currentFlow = flowRef.current;
+    const nextVisibility = resolveBlindVisibility({
+      isAuthenticated: userId !== null,
+      globalShowNsfw: showNsfw,
+      nsfwEnabled,
+      excludeNsfwInSession: Boolean(currentFlow.session.exclude_nsfw_in_session),
+    });
+    const previousVisibility =
+      lastKnownVisibilityRef.current ??
+      catalogRef.current?.viewer_variant ??
+      "public";
+    lastKnownVisibilityRef.current = nextVisibility;
+
+    const hasActiveSession =
+      !isBlindFlowRevealed(currentFlow) &&
+      (currentFlow.current_group !== null ||
+        currentFlow.stashed_next_group !== null ||
+        currentFlow.exhausted ||
+        phase === "picking" ||
+        phase === "summary");
+    if (!hasActiveSession) return;
+
+    const reconciled = reconcileFlowForVisibilityChange(currentFlow, {
+      previousVisibility,
+      nextVisibility,
+      currentGroupVisibility: currentGroupVisibilityRef.current,
+      stashedGroupVisibility: stashedGroupVisibilityRef.current,
+    });
+    if (reconciled.droppedStashedNextGroup) {
+      stashedGroupVisibilityRef.current = null;
+    }
+    if (reconciled.droppedCurrentGroup) {
+      currentGroupVisibilityRef.current = null;
+    }
+    drawRequestSeqRef.current += 1;
+    commitFlow(reconciled.nextFlow);
+
+    if (
+      phase === "picking" &&
+      (reconciled.droppedCurrentGroup || reconciled.clearedExhausted)
+    ) {
+      void redrawCurrentGroup(reconciled.nextFlow.session);
+    }
+  }, [
+    commitFlow,
+    nsfwEnabled,
+    phase,
+    redrawCurrentGroup,
+    showNsfw,
+    userId,
+  ]);
 
   function handleRetryCatalog() {
     setCatalogStatus("loading");
     setErrorMessage(null);
     setCatalogReloadKey((key) => key + 1);
   }
+
+  const showSessionNsfwToggle =
+    catalog !== null &&
+    shouldShowSessionNsfwToggle({
+      isAuthenticated: catalog.is_authenticated,
+      globalShowNsfw: catalog.global_show_nsfw,
+      nsfwEnabled: catalog.nsfw_enabled,
+    });
 
   async function startSession(
     mode: BlindTestMode,
@@ -490,27 +686,35 @@ export function BlindTestClient() {
     setResumeError(null);
     setResumeNotice(null);
 
+    const sessionExcludeNsfw =
+      showSessionNsfwToggle && excludeNsfwForNextSession;
     const freshFlow = createInitialPickingFlow(
       mode,
       mode === "model" ? targetRunDir : null,
+      { excludeNsfwInSession: sessionExcludeNsfw },
     );
-    setFlow(freshFlow);
+    currentGroupVisibilityRef.current = null;
+    stashedGroupVisibilityRef.current = null;
+    lastSubmittedGroupVisibilityRef.current = null;
+    commitFlow(freshFlow);
     setResults([]);
     setCompletedGroups(0);
     setSummaryReason("manual");
-    excludeNsfwInSessionRef.current = false;
+    excludeNsfwInSessionRef.current = sessionExcludeNsfw;
 
-    const draw = await requestDraw(freshFlow.session, 0);
-    if (!draw) {
+    const outcome = await requestDraw(freshFlow.session, 0);
+    if (outcome.status === "stale") return;
+    if (outcome.status === "error") {
       setErrorMessage(t("drawError"));
       setIsDrawing(false);
       return;
     }
+    const draw = outcome.draw;
 
     const nextFlow = draw.exhausted
       ? applyExhaustedDraw(freshFlow)
       : applyDrawnGroup(freshFlow, draw.group);
-    setFlow(nextFlow);
+    commitFlow(nextFlow);
     persistInProgress(nextFlow, { resetSession: true });
     setPhase("picking");
     setIsDrawing(false);
@@ -535,26 +739,42 @@ export function BlindTestClient() {
   }
 
   function handleToggleSlot(slotIndex: number) {
-    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
-    const nextFlow = togglePickingSlot(flow, slotIndex);
-    setFlow(nextFlow);
+    const currentFlow = flowRef.current;
+    if (isBlindFlowRevealed(currentFlow) || isDrawing || isRevealing) return;
+    const nextFlow = togglePickingSlot(currentFlow, slotIndex);
+    commitFlow(nextFlow);
     persistInProgress(nextFlow);
   }
 
   async function handleSubmitGroup(action: BlindGroupSubmissionAction) {
+    const currentFlow = flowRef.current;
     if (
-      isBlindFlowRevealed(flow) ||
-      !flow.current_group ||
+      isBlindFlowRevealed(currentFlow) ||
+      !currentFlow.current_group ||
       isDrawing ||
       isRevealing
     ) {
       return;
     }
 
-    const commit = commitCurrentGroup(flow, action);
+    const submittedGroupVisibility =
+      currentGroupVisibilityRef.current ?? lastKnownVisibilityRef.current;
+    const commit = commitCurrentGroup(currentFlow, action);
+    if (commit.nextFlow === currentFlow) return;
     if (!commit.needsDraw) {
       setErrorMessage(null);
-      setFlow(commit.nextFlow);
+      lastSubmittedGroupVisibilityRef.current = submittedGroupVisibility;
+      if (
+        currentFlow.stashed_next_group !== null &&
+        commit.nextFlow.current_group === currentFlow.stashed_next_group
+      ) {
+        currentGroupVisibilityRef.current =
+          stashedGroupVisibilityRef.current ?? lastKnownVisibilityRef.current;
+      } else if (commit.nextFlow.exhausted) {
+        currentGroupVisibilityRef.current = null;
+      }
+      stashedGroupVisibilityRef.current = null;
+      commitFlow(commit.nextFlow);
       persistInProgress(commit.nextFlow);
       return;
     }
@@ -562,13 +782,17 @@ export function BlindTestClient() {
     setIsDrawing(true);
     setErrorMessage(null);
 
-    const draw = await requestDraw(
+    const outcome = await requestDraw(
       commit.nextFlow.session,
       commit.nextGroupIndex,
     );
-    if (!draw) {
+    if (outcome.status === "stale") return;
+    if (outcome.status === "error") {
       if (commit.shouldTriggerInvite) {
-        setFlow(commit.nextFlow);
+        lastSubmittedGroupVisibilityRef.current = submittedGroupVisibility;
+        currentGroupVisibilityRef.current = null;
+        stashedGroupVisibilityRef.current = null;
+        commitFlow(commit.nextFlow);
         persistInProgress(commit.nextFlow);
         setSummaryReason("invite");
         setErrorMessage(t("drawError"));
@@ -579,11 +803,14 @@ export function BlindTestClient() {
       setIsDrawing(false);
       return;
     }
+    const draw = outcome.draw;
+    lastSubmittedGroupVisibilityRef.current = submittedGroupVisibility;
+    stashedGroupVisibilityRef.current = null;
 
     const nextFlow = draw.exhausted
       ? applyExhaustedDraw(commit.nextFlow)
       : applyDrawnGroup(commit.nextFlow, draw.group);
-    setFlow(nextFlow);
+    commitFlow(nextFlow);
     persistInProgress(nextFlow);
     if (commit.shouldTriggerInvite) {
       setSummaryReason(draw.exhausted ? "exhausted" : "invite");
@@ -595,30 +822,38 @@ export function BlindTestClient() {
   }
 
   function handleRollback() {
-    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
+    const currentFlow = flowRef.current;
+    if (isBlindFlowRevealed(currentFlow) || isDrawing || isRevealing) return;
+    const nextFlow = rollbackToPreviousGroup(currentFlow);
+    if (nextFlow === currentFlow) return;
+    stashedGroupVisibilityRef.current =
+      currentGroupVisibilityRef.current ?? lastKnownVisibilityRef.current;
+    currentGroupVisibilityRef.current =
+      lastSubmittedGroupVisibilityRef.current ?? lastKnownVisibilityRef.current;
     setErrorMessage(null);
-    const nextFlow = rollbackToPreviousGroup(flow);
-    setFlow(nextFlow);
+    commitFlow(nextFlow);
     persistInProgress(nextFlow);
   }
 
   function handleOpenSummary() {
+    const currentFlow = flowRef.current;
     if (
-      isBlindFlowRevealed(flow) ||
+      isBlindFlowRevealed(currentFlow) ||
       isDrawing ||
       isRevealing
     ) {
       return;
     }
     setErrorMessage(null);
-    setSummaryReason(flow.exhausted ? "exhausted" : "manual");
+    setSummaryReason(currentFlow.exhausted ? "exhausted" : "manual");
     setPhase("summary");
   }
 
   async function handleContinueFromSummary() {
+    const currentFlow = flowRef.current;
     if (
-      isBlindFlowRevealed(flow) ||
-      flow.exhausted ||
+      isBlindFlowRevealed(currentFlow) ||
+      currentFlow.exhausted ||
       isDrawing ||
       isRevealing
     ) {
@@ -626,27 +861,30 @@ export function BlindTestClient() {
     }
     setErrorMessage(null);
 
-    if (flow.current_group) {
-      persistInProgress(flow);
+    if (currentFlow.current_group) {
+      persistInProgress(currentFlow);
       setPhase("picking");
       return;
     }
 
     setIsDrawing(true);
-    const draw = await requestDraw(
-      flow.session,
-      flow.session.submissions.length,
+    const outcome = await requestDraw(
+      currentFlow.session,
+      currentFlow.session.submissions.length,
     );
-    if (!draw) {
+    if (outcome.status === "stale") return;
+    if (outcome.status === "error") {
       setErrorMessage(t("drawError"));
       setIsDrawing(false);
       return;
     }
+    const draw = outcome.draw;
 
+    const base = flowRef.current;
     const nextFlow = draw.exhausted
-      ? applyExhaustedDraw(flow)
-      : applyDrawnGroup(flow, draw.group);
-    setFlow(nextFlow);
+      ? applyExhaustedDraw(base)
+      : applyDrawnGroup(base, draw.group);
+    commitFlow(nextFlow);
     persistInProgress(nextFlow);
     if (draw.exhausted) {
       setSummaryReason("exhausted");
@@ -657,9 +895,10 @@ export function BlindTestClient() {
   }
 
   async function handleConfirmReveal() {
+    const currentFlow = flowRef.current;
     if (
       phase !== "summary" ||
-      isBlindFlowRevealed(flow) ||
+      isBlindFlowRevealed(currentFlow) ||
       isRevealing ||
       isDrawing
     ) {
@@ -668,13 +907,17 @@ export function BlindTestClient() {
     setIsRevealing(true);
     setErrorMessage(null);
 
-    const combos = aggregateBlindResults(flow.session.submissions);
+    const combos = aggregateBlindResults(currentFlow.session.submissions);
     const groupsSubmitted = countEffectiveSubmissions(
-      flow.session.submissions,
+      currentFlow.session.submissions,
+    );
+    const sessionExcludeNsfw = Boolean(
+      currentFlow.session.exclude_nsfw_in_session ??
+        excludeNsfwInSessionRef.current,
     );
     const body: BlindRevealRequest = {
       combos,
-      exclude_nsfw_in_session: excludeNsfwInSessionRef.current,
+      exclude_nsfw_in_session: sessionExcludeNsfw,
     };
 
     try {
@@ -690,17 +933,17 @@ export function BlindTestClient() {
       if (!parsed) throw new Error("reveal_invalid_payload");
       setResults(parsed.results);
       setCompletedGroups(groupsSubmitted);
-      setFlow((current) => lockBlindFlowAsRevealed(current));
+      commitFlow(lockBlindFlowAsRevealed(flowRef.current));
       setPhase("results");
 
       const anonymousSummary = computeBlindAnonymousSummary(
-        flow.session.submissions,
+        currentFlow.session.submissions,
       );
       const record = createPersistedRevealedResult({
         sessionId: sessionIdRef.current ?? createBlindSessionId(),
-        mode: flow.session.mode,
-        targetRunDir: flow.session.target_run_dir,
-        excludeNsfwInSession: excludeNsfwInSessionRef.current,
+        mode: currentFlow.session.mode,
+        targetRunDir: currentFlow.session.target_run_dir,
+        excludeNsfwInSession: sessionExcludeNsfw,
         completedGroupsCount: anonymousSummary.completed_groups_count,
         effectiveGroupsCount: groupsSubmitted,
         viewedImagesCount: anonymousSummary.viewed_images_count,
@@ -734,6 +977,7 @@ export function BlindTestClient() {
     try {
       const images = collectPersistedStableIds(record);
       const imagesByKey = new Map<string, BlindCandidateImage>();
+      let resolvedViewerVariant: BlindViewerVisibility | null = null;
 
       if (images.length > 0) {
         try {
@@ -751,6 +995,7 @@ export function BlindTestClient() {
           if (!isBlindResolveResponse(payload)) {
             throw new Error("resolve_invalid_payload");
           }
+          resolvedViewerVariant = payload.viewer_variant;
           for (const item of payload.items) {
             if (item.status === "available") {
               imagesByKey.set(
@@ -782,8 +1027,27 @@ export function BlindTestClient() {
       sessionCreatedAtRef.current = record.created_at;
       excludeNsfwInSessionRef.current = record.exclude_nsfw_in_session;
 
+      if (resolvedViewerVariant !== null) {
+        lastKnownVisibilityRef.current = resolvedViewerVariant;
+      }
+      const resolvedVisibility =
+        resolvedViewerVariant ??
+        lastKnownVisibilityRef.current ??
+        catalogRef.current?.viewer_variant ??
+        "public";
+      lastSubmittedGroupVisibilityRef.current = rebuiltLast
+        ? resolvedVisibility
+        : null;
+      currentGroupVisibilityRef.current = null;
+      stashedGroupVisibilityRef.current = rebuiltStashed
+        ? resolvedVisibility
+        : null;
+
       const baseFlow: BlindPickingFlowState = {
-        session: record.session,
+        session: {
+          ...record.session,
+          exclude_nsfw_in_session: record.exclude_nsfw_in_session,
+        },
         current_group: null,
         selected_slots: [],
         exhausted: false,
@@ -807,23 +1071,27 @@ export function BlindTestClient() {
             stashed_next_group: null,
             stashed_exhausted: false,
           };
-          setFlow(nextFlow);
+          currentGroupVisibilityRef.current = null;
+          stashedGroupVisibilityRef.current = null;
+          commitFlow(nextFlow);
           setPhase("picking");
           return;
         }
 
-        const draw = await requestDraw(
-          record.session,
-          record.session.submissions.length,
+        const outcome = await requestDraw(
+          baseFlow.session,
+          baseFlow.session.submissions.length,
         );
-        if (!draw) {
+        if (outcome.status === "stale") return;
+        if (outcome.status === "error") {
           setResumeError(t("resumeError"));
           return;
         }
+        const draw = outcome.draw;
         const nextFlow = draw.exhausted
           ? applyExhaustedDraw(baseFlow)
           : applyDrawnGroup(baseFlow, draw.group);
-        setFlow(nextFlow);
+        commitFlow(nextFlow);
         persistInProgress(nextFlow);
         setPhase("picking");
         return;
@@ -840,7 +1108,8 @@ export function BlindTestClient() {
           stashed_next_group: rebuiltStashed,
           stashed_exhausted: record.stashed_exhausted,
         };
-        setFlow(nextFlow);
+        currentGroupVisibilityRef.current = resolvedVisibility;
+        commitFlow(nextFlow);
         setPhase("picking");
         return;
       }
@@ -859,7 +1128,9 @@ export function BlindTestClient() {
           stashed_next_group: null,
           stashed_exhausted: false,
         };
-        setFlow(nextFlow);
+        currentGroupVisibilityRef.current = resolvedVisibility;
+        stashedGroupVisibilityRef.current = null;
+        commitFlow(nextFlow);
         persistInProgress(nextFlow);
         setPhase("picking");
         return;
@@ -876,25 +1147,29 @@ export function BlindTestClient() {
           stashed_next_group: null,
           stashed_exhausted: false,
         };
-        setFlow(nextFlow);
+        currentGroupVisibilityRef.current = null;
+        stashedGroupVisibilityRef.current = null;
+        commitFlow(nextFlow);
         persistInProgress(nextFlow);
         setPhase("picking");
         return;
       }
 
-      const draw = await requestDraw(
-        record.session,
-        record.session.submissions.length,
+      const outcome = await requestDraw(
+        baseFlow.session,
+        baseFlow.session.submissions.length,
       );
-      if (!draw) {
+      if (outcome.status === "stale") return;
+      if (outcome.status === "error") {
         setResumeNotice(null);
         setResumeError(t("resumeError"));
         return;
       }
+      const draw = outcome.draw;
       const nextFlow = draw.exhausted
         ? applyExhaustedDraw(baseFlow)
         : applyDrawnGroup(baseFlow, draw.group);
-      setFlow(nextFlow);
+      commitFlow(nextFlow);
       persistInProgress(nextFlow);
       setPhase("picking");
     } finally {
@@ -927,7 +1202,7 @@ export function BlindTestClient() {
       if (!parsed) throw new Error("reveal_invalid_payload");
       setResults(parsed.results);
       setCompletedGroups(record.effective_groups_count);
-      setFlow(
+      commitFlow(
         lockBlindFlowAsRevealed(
           createInitialPickingFlow(record.mode, record.target_run_dir),
         ),
@@ -944,6 +1219,7 @@ export function BlindTestClient() {
   function handleExitToStart() {
     if (isDrawing || isRevealing || isResuming) return;
     setErrorMessage(null);
+    setExcludeNsfwForNextSession(false);
     if (flow.status === "picking") {
       persistInProgress(flow);
     }
@@ -975,9 +1251,14 @@ export function BlindTestClient() {
   }
 
   function handleRestart() {
+    drawRequestSeqRef.current += 1;
+    currentGroupVisibilityRef.current = null;
+    stashedGroupVisibilityRef.current = null;
+    lastSubmittedGroupVisibilityRef.current = null;
+    setExcludeNsfwForNextSession(false);
     setPhase("start");
     setSummaryReason("manual");
-    setFlow(createInitialPickingFlow("free"));
+    commitFlow(createInitialPickingFlow("free"));
     setResults([]);
     setCompletedGroups(0);
     setErrorMessage(null);
@@ -1210,6 +1491,15 @@ export function BlindTestClient() {
                   onOpenChange={setIsModelPickerOpen}
                   onSelectModel={setSelectedModelRunDir}
                   onStartModel={handleStartModel}
+                />
+              ) : undefined
+            }
+            sessionScopeSlot={
+              catalogStatus === "ready" && showSessionNsfwToggle ? (
+                <BlindTestSessionScope
+                  checked={excludeNsfwForNextSession}
+                  disabled={isDrawing}
+                  onCheckedChange={setExcludeNsfwForNextSession}
                 />
               ) : undefined
             }

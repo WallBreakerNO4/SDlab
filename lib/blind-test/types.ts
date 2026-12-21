@@ -139,6 +139,7 @@ export interface BlindRankedCombo {
 export interface BlindSessionState {
   mode: BlindTestMode;
   target_run_dir: string | null;
+  exclude_nsfw_in_session?: boolean;
   submissions: BlindGroupSubmission[];
   shown_image_keys: string[];
   shown_style_keys: string[];

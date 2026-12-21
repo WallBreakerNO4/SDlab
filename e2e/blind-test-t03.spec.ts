@@ -515,6 +515,7 @@ test("连续挑选混合都不喜欢、跳过与回退改选后揭晓偏好不�
 
   expect(controls.revealCalls).toHaveLength(1);
   expect(controls.revealCalls[0]?.body).toEqual({
+    exclude_nsfw_in_session: false,
     combos: [
       {
         combo_id: `${RUN_ALPHA}::col:0`,

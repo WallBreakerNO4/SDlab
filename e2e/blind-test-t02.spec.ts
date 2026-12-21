@@ -283,10 +283,13 @@ test.describe("画风盲测入口与开始页 T02", () => {
     await expect(
       page.getByRole("heading", { name: "画风盲测" }),
     ).toBeVisible();
-    await expect(start.locator("p")).toHaveCount(1);
+    await expect(start.locator("p")).toHaveCount(2);
     await expect(start.locator("p").first()).toHaveText(
       "先看图、凭直觉挑出喜欢的画风，揭晓后再看对应的画师串与评测模型。",
     );
+    await expect(
+      start.getByTestId("blind-test-local-only-note"),
+    ).toBeVisible();
     await expect(start.locator("ul, ol")).toHaveCount(0);
     await expect(
       start.locator(
