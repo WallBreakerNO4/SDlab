@@ -55,6 +55,40 @@
     "model_huggingface": null,
     "model_civitai": null,
     "cover": null,
-    "homepage_cards": []
+    "homepage_cards": [
+      {
+        "width": 512,
+        "height": 768,
+        "blurhash": null,
+        "blurhash_width": null,
+        "blurhash_height": null,
+        "display_webp_r2_key": "runs/e2e-complete-run/media/card/card_0_display_webp.webp",
+        "display_avif_r2_key": null,
+        "thumb_webp_r2_key": "runs/e2e-complete-run/media/card/card_0_thumb_webp.webp",
+        "thumb_avif_r2_key": null
+      },
+      {
+        "width": 512,
+        "height": 768,
+        "blurhash": null,
+        "blurhash_width": null,
+        "blurhash_height": null,
+        "display_webp_r2_key": "runs/e2e-complete-run/media/card/card_1_display_webp.webp",
+        "display_avif_r2_key": null,
+        "thumb_webp_r2_key": "runs/e2e-complete-run/media/card/card_1_thumb_webp.webp",
+        "thumb_avif_r2_key": null
+      },
+      {
+        "width": 512,
+        "height": 768,
+        "blurhash": null,
+        "blurhash_width": null,
+        "blurhash_height": null,
+        "display_webp_r2_key": "runs/e2e-complete-run/media/card/card_2_display_webp.webp",
+        "display_avif_r2_key": null,
+        "thumb_webp_r2_key": "runs/e2e-complete-run/media/card/card_2_thumb_webp.webp",
+        "thumb_avif_r2_key": null
+      }
+    ]
   }
 ]

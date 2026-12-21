@@ -166,6 +166,8 @@ export function VirtualGridPreviewCell({
       {canOpenDialog && !isLocked ? (
         <button
           type="button"
+          data-testid="run-grid-preview-open-btn"
+          data-x-index={xIndex}
           aria-label="打开单元格预览"
           className={cn(
             "focus-visible:ring-ring rounded text-left focus-visible:outline-none focus-visible:ring-2",

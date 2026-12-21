@@ -665,9 +665,12 @@ test.describe("首页移动端卡片、预览与缩略图", () => {
       await page.goto("/zh");
       await page.mouse.move(0, 0);
 
-      const section = page.getByTestId("homepage-thumbs-section");
-      const scroller = page.getByTestId("homepage-thumbs-scroller");
-      const indicator = page.getByTestId("homepage-thumbs-indicator");
+      const inProgressCard = page.locator(
+        `main a[href*="/models/${IN_PROGRESS_RUN_DIR}"]`,
+      );
+      const section = inProgressCard.getByTestId("homepage-thumbs-section");
+      const scroller = inProgressCard.getByTestId("homepage-thumbs-scroller");
+      const indicator = inProgressCard.getByTestId("homepage-thumbs-indicator");
 
       await expect(section, `缩略图区应可见 @ ${vp.name}`).toBeVisible();
       await expect(scroller, `缩略图局部滚动容器应可见 @ ${vp.name}`).toBeVisible();
