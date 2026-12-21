@@ -14,7 +14,11 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import type { BlindCandidateCard, BlindGroup } from "@/lib/blind-test/types";
+import type {
+  BlindCandidateCard,
+  BlindGroup,
+  BlindGroupSubmissionAction,
+} from "@/lib/blind-test/types";
 import { cn } from "@/lib/utils";
 
 type BlindTestStageProps = {
@@ -23,9 +27,12 @@ type BlindTestStageProps = {
   selectedSlots: number[];
   isDrawing: boolean;
   isRevealing: boolean;
+  isEditingPrevious: boolean;
+  canRollback: boolean;
   errorMessage: string | null;
   onToggleSlot: (slotIndex: number) => void;
-  onSubmit: () => void;
+  onSubmit: (action: BlindGroupSubmissionAction) => void;
+  onRollback: () => void;
   onReveal: () => void;
 };
 
@@ -99,9 +106,12 @@ export function BlindTestStage({
   selectedSlots,
   isDrawing,
   isRevealing,
+  isEditingPrevious,
+  canRollback,
   errorMessage,
   onToggleSlot,
   onSubmit,
+  onRollback,
   onReveal,
 }: BlindTestStageProps) {
   const t = useTranslations("blindTest");
@@ -117,16 +127,29 @@ export function BlindTestStage({
             <EmptyTitle>{t("exhaustedTitle")}</EmptyTitle>
             <EmptyDescription>{t("exhaustedDescription")}</EmptyDescription>
           </EmptyHeader>
-          <Button
-            type="button"
-            size="lg"
-            className="min-h-11 px-6"
-            data-testid="blind-test-reveal-btn"
-            disabled={isRevealing}
-            onClick={onReveal}
-          >
-            {isRevealing ? t("revealingButton") : t("revealNowButton")}
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="min-h-11 px-5"
+              data-testid="blind-test-rollback-btn"
+              disabled={!canRollback || isDrawing || isRevealing}
+              onClick={onRollback}
+            >
+              {t("rollbackButton")}
+            </Button>
+            <Button
+              type="button"
+              size="lg"
+              className="min-h-11 px-6"
+              data-testid="blind-test-reveal-btn"
+              disabled={isRevealing}
+              onClick={onReveal}
+            >
+              {isRevealing ? t("revealingButton") : t("revealNowButton")}
+            </Button>
+          </div>
           {errorMessage ? (
             <p
               role="alert"
@@ -173,6 +196,16 @@ export function BlindTestStage({
         </div>
       </header>
 
+      {isEditingPrevious ? (
+        <div
+          role="status"
+          data-testid="blind-test-rollback-banner"
+          className="border border-primary/40 bg-primary/5 px-4 py-3 text-sm leading-relaxed text-foreground"
+        >
+          {t("rollbackBanner")}
+        </div>
+      ) : null}
+
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {candidates.map((candidate) => (
           <CandidateCard
@@ -196,28 +229,69 @@ export function BlindTestStage({
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-2 border-t border-border/40 pt-4 sm:flex-row sm:items-center sm:justify-between">
-        <Button
-          type="button"
-          size="lg"
-          className="min-h-11 px-5"
-          data-testid="blind-test-submit-btn"
-          disabled={isDrawing || isRevealing}
-          onClick={onSubmit}
-        >
-          {isDrawing ? t("submittingButton") : t("submitNextButton")}
-        </Button>
-        <Button
-          type="button"
-          size="lg"
-          variant="outline"
-          className="min-h-11 px-5"
-          data-testid="blind-test-reveal-btn"
-          disabled={isRevealing || isDrawing}
-          onClick={onReveal}
-        >
-          {isRevealing ? t("revealingButton") : t("revealNowButton")}
-        </Button>
+      <div className="flex flex-col gap-3 border-t border-border/40 pt-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="lg"
+            className="min-h-11 px-5"
+            data-testid="blind-test-submit-btn"
+            disabled={isDrawing || isRevealing}
+            onClick={() => onSubmit("selected")}
+          >
+            {isEditingPrevious
+              ? t("saveEditButton")
+              : isDrawing
+                ? t("submittingButton")
+                : t("submitNextButton")}
+          </Button>
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            className="min-h-11 px-5"
+            data-testid="blind-test-dislike-all-btn"
+            disabled={isDrawing || isRevealing}
+            onClick={() => onSubmit("dislike_all")}
+          >
+            {t("dislikeAllButton")}
+          </Button>
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            className="min-h-11 px-5"
+            data-testid="blind-test-skip-btn"
+            disabled={isDrawing || isRevealing}
+            onClick={() => onSubmit("skip")}
+          >
+            {t("skipGroupButton")}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            className="min-h-11 px-5"
+            data-testid="blind-test-rollback-btn"
+            disabled={!canRollback || isDrawing || isRevealing}
+            onClick={onRollback}
+          >
+            {t("rollbackButton")}
+          </Button>
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            className="min-h-11 px-5"
+            data-testid="blind-test-reveal-btn"
+            disabled={isRevealing || isDrawing}
+            onClick={onReveal}
+          >
+            {isRevealing ? t("revealingButton") : t("revealNowButton")}
+          </Button>
+        </div>
       </div>
     </section>
   );

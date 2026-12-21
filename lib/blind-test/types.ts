@@ -76,6 +76,10 @@ export interface BlindGroup {
   candidates: BlindCandidateCard[];
 }
 
+export type BlindSubmissionKind = "effective" | "skipped";
+
+export type BlindGroupSubmissionAction = "selected" | "dislike_all" | "skip";
+
 export interface BlindGroupSubmission {
   group_index: number;
   subject_key: string;
@@ -111,6 +115,17 @@ export interface BlindSessionState {
   shown_subject_keys: string[];
   last_subject_key: string | null;
   model_appearances: Record<string, number>;
+}
+
+export interface BlindPickingFlowState {
+  session: BlindSessionState;
+  current_group: BlindGroup | null;
+  selected_slots: number[];
+  exhausted: boolean;
+  last_submitted_group: BlindGroup | null;
+  is_editing_previous: boolean;
+  stashed_next_group: BlindGroup | null;
+  stashed_exhausted: boolean;
 }
 
 export interface BlindCatalogModel {

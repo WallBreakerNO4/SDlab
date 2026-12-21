@@ -3,11 +3,16 @@ import {
   serializeStableImageId,
   type BlindGroup,
   type BlindGroupSubmission,
+  type BlindGroupSubmissionAction,
+  type BlindPickingFlowState,
   type BlindRankedCombo,
   type BlindSessionState,
+  type BlindSubmissionKind,
   type BlindTestMode,
   type StableImageId,
 } from "./types";
+
+export type { BlindPickingFlowState } from "./types";
 
 function isSlotIndex(value: unknown): value is number {
   return (
@@ -61,23 +66,69 @@ export function toggleSlotSelection(
   return [...valid].sort((a, b) => a - b);
 }
 
+export interface RecordBlindGroupSubmissionOptions {
+  skipped?: boolean;
+  action?: BlindGroupSubmissionAction;
+}
+
+export function getSubmissionKind(
+  submission: BlindGroupSubmission,
+): BlindSubmissionKind {
+  return submission.skipped === true ? "skipped" : "effective";
+}
+
+export function countEffectiveSubmissions(
+  submissions: BlindGroupSubmission[],
+): number {
+  let count = 0;
+  for (const submission of submissions) {
+    if (getSubmissionKind(submission) === "effective") count += 1;
+  }
+  return count;
+}
+
+export function cloneSubmission(
+  submission: BlindGroupSubmission,
+): BlindGroupSubmission {
+  const cloned: BlindGroupSubmission = {
+    group_index: submission.group_index,
+    subject_key: submission.subject_key,
+    candidates: submission.candidates.map((candidate) => ({
+      slot_index: candidate.slot_index,
+      combo_id: candidate.combo_id,
+      stable_id: cloneStableImageId(candidate.stable_id),
+    })),
+    selected_slot_indexes: [...submission.selected_slot_indexes],
+  };
+  if (submission.skipped !== undefined) {
+    cloned.skipped = submission.skipped;
+  }
+  return cloned;
+}
+
 export function recordBlindGroupSubmission(
   state: BlindSessionState,
   group: BlindGroup,
   selectedSlotIndexes: number[],
-  options?: { skipped?: boolean },
+  options?: RecordBlindGroupSubmissionOptions,
 ): BlindSessionState {
+  const isSkipped =
+    options?.skipped === true || options?.action === "skip";
+  const isDislikeAll = !isSkipped && options?.action === "dislike_all";
   const availableSlots = new Set(
     group.candidates.map((candidate) => candidate.slot_index),
   );
-  const normalizedSelected = [
-    ...new Set(
-      selectedSlotIndexes.filter(
-        (slotIndex) =>
-          isSlotIndex(slotIndex) && availableSlots.has(slotIndex),
-      ),
-    ),
-  ].sort((a, b) => a - b);
+  const normalizedSelected =
+    isSkipped || isDislikeAll
+      ? []
+      : [
+          ...new Set(
+            selectedSlotIndexes.filter(
+              (slotIndex) =>
+                isSlotIndex(slotIndex) && availableSlots.has(slotIndex),
+            ),
+          ),
+        ].sort((a, b) => a - b);
 
   const submission: BlindGroupSubmission = {
     group_index: group.group_index,
@@ -88,7 +139,7 @@ export function recordBlindGroupSubmission(
       stable_id: cloneStableImageId(candidate.stable_id),
     })),
     selected_slot_indexes: normalizedSelected,
-    skipped: options?.skipped === true,
+    skipped: isSkipped,
   };
 
   const shownImageKeys = [...state.shown_image_keys];
@@ -124,6 +175,254 @@ export function recordBlindGroupSubmission(
   };
 }
 
+export function recomputeBlindSessionFromSubmissions(
+  base: BlindSessionState,
+  submissions: BlindGroupSubmission[],
+): BlindSessionState {
+  const clonedSubmissions = submissions.map(cloneSubmission);
+  const shownImageKeys: string[] = [];
+  const shownImageKeySet = new Set<string>();
+  const shownStyleKeys: string[] = [];
+  const shownStyleKeySet = new Set<string>();
+  const shownSubjectKeys: string[] = [];
+  const modelAppearances: Record<string, number> = {};
+  let lastSubjectKey: string | null = null;
+
+  for (const submission of clonedSubmissions) {
+    shownSubjectKeys.push(submission.subject_key);
+    lastSubjectKey = submission.subject_key;
+    for (const candidate of submission.candidates) {
+      const imageKey = serializeStableImageId(candidate.stable_id);
+      if (!shownImageKeySet.has(imageKey)) {
+        shownImageKeySet.add(imageKey);
+        shownImageKeys.push(imageKey);
+      }
+      const parsedCombo = parseComboId(candidate.combo_id);
+      if (!parsedCombo) continue;
+      if (!shownStyleKeySet.has(parsedCombo.styleKey)) {
+        shownStyleKeySet.add(parsedCombo.styleKey);
+        shownStyleKeys.push(parsedCombo.styleKey);
+      }
+      modelAppearances[parsedCombo.runDir] =
+        (modelAppearances[parsedCombo.runDir] ?? 0) + 1;
+    }
+  }
+
+  return {
+    mode: base.mode,
+    target_run_dir: base.target_run_dir,
+    submissions: clonedSubmissions,
+    shown_image_keys: shownImageKeys,
+    shown_style_keys: shownStyleKeys,
+    shown_subject_keys: shownSubjectKeys,
+    last_subject_key: lastSubjectKey,
+    model_appearances: modelAppearances,
+  };
+}
+
+export function createInitialPickingFlow(
+  mode: BlindTestMode = "free",
+  targetRunDir: string | null = null,
+): BlindPickingFlowState {
+  return {
+    session: createInitialBlindSession(mode, targetRunDir),
+    current_group: null,
+    selected_slots: [],
+    exhausted: false,
+    last_submitted_group: null,
+    is_editing_previous: false,
+    stashed_next_group: null,
+    stashed_exhausted: false,
+  };
+}
+
+export function applyDrawnGroup(
+  flow: BlindPickingFlowState,
+  group: BlindGroup,
+): BlindPickingFlowState {
+  return {
+    ...flow,
+    current_group: group,
+    selected_slots: [],
+    exhausted: false,
+  };
+}
+
+export function applyExhaustedDraw(
+  flow: BlindPickingFlowState,
+): BlindPickingFlowState {
+  return {
+    ...flow,
+    current_group: null,
+    selected_slots: [],
+    exhausted: true,
+  };
+}
+
+export function togglePickingSlot(
+  flow: BlindPickingFlowState,
+  slotIndex: number,
+): BlindPickingFlowState {
+  return {
+    ...flow,
+    selected_slots: toggleSlotSelection(flow.selected_slots, slotIndex),
+  };
+}
+
+export function canRollbackPreviousGroup(
+  flow: BlindPickingFlowState,
+): boolean {
+  return (
+    flow.session.submissions.length > 0 &&
+    flow.last_submitted_group !== null &&
+    !flow.is_editing_previous
+  );
+}
+
+export function rollbackToPreviousGroup(
+  flow: BlindPickingFlowState,
+): BlindPickingFlowState {
+  if (!canRollbackPreviousGroup(flow)) return flow;
+  const previousGroup = flow.last_submitted_group;
+  const lastSubmission =
+    flow.session.submissions[flow.session.submissions.length - 1];
+  if (!previousGroup || !lastSubmission) return flow;
+
+  return {
+    ...flow,
+    current_group: previousGroup,
+    selected_slots:
+      lastSubmission.skipped === true
+        ? []
+        : [...lastSubmission.selected_slot_indexes],
+    exhausted: false,
+    is_editing_previous: true,
+    stashed_next_group: flow.current_group,
+    stashed_exhausted: flow.exhausted === true,
+  };
+}
+
+export interface CommitBlindGroupResult {
+  nextFlow: BlindPickingFlowState;
+  needsDraw: boolean;
+  nextGroupIndex: number;
+}
+
+export function commitCurrentGroup(
+  flow: BlindPickingFlowState,
+  action: BlindGroupSubmissionAction,
+): CommitBlindGroupResult {
+  const currentGroup = flow.current_group;
+  if (!currentGroup) {
+    return {
+      nextFlow: flow,
+      needsDraw: false,
+      nextGroupIndex: flow.session.submissions.length,
+    };
+  }
+
+  const isSkip = action === "skip";
+  const submissionOptions: RecordBlindGroupSubmissionOptions = {
+    action,
+    skipped: isSkip,
+  };
+
+  if (!flow.is_editing_previous) {
+    const nextSession = recordBlindGroupSubmission(
+      flow.session,
+      currentGroup,
+      flow.selected_slots,
+      submissionOptions,
+    );
+    return {
+      nextFlow: {
+        ...flow,
+        session: nextSession,
+        current_group: null,
+        selected_slots: [],
+        exhausted: false,
+        last_submitted_group: currentGroup,
+        is_editing_previous: false,
+        stashed_next_group: null,
+        stashed_exhausted: false,
+      },
+      needsDraw: true,
+      nextGroupIndex: nextSession.submissions.length,
+    };
+  }
+
+  const submissions = flow.session.submissions;
+  if (submissions.length === 0) {
+    return {
+      nextFlow: flow,
+      needsDraw: false,
+      nextGroupIndex: 0,
+    };
+  }
+
+  const withoutLast: BlindSessionState = {
+    ...flow.session,
+    submissions: submissions.slice(0, -1),
+  };
+  const replaced = recordBlindGroupSubmission(
+    withoutLast,
+    currentGroup,
+    flow.selected_slots,
+    submissionOptions,
+  );
+  const nextSession = recomputeBlindSessionFromSubmissions(
+    flow.session,
+    replaced.submissions,
+  );
+  const baseNextFlow: BlindPickingFlowState = {
+    ...flow,
+    session: nextSession,
+    selected_slots: [],
+    last_submitted_group: currentGroup,
+    is_editing_previous: false,
+  };
+
+  if (flow.stashed_next_group !== null) {
+    return {
+      nextFlow: {
+        ...baseNextFlow,
+        current_group: flow.stashed_next_group,
+        exhausted: false,
+        stashed_next_group: null,
+        stashed_exhausted: false,
+      },
+      needsDraw: false,
+      nextGroupIndex: nextSession.submissions.length,
+    };
+  }
+
+  if (flow.stashed_exhausted === true) {
+    return {
+      nextFlow: {
+        ...baseNextFlow,
+        current_group: null,
+        exhausted: true,
+        stashed_next_group: null,
+        stashed_exhausted: false,
+      },
+      needsDraw: false,
+      nextGroupIndex: nextSession.submissions.length,
+    };
+  }
+
+  return {
+    nextFlow: {
+      ...baseNextFlow,
+      current_group: null,
+      exhausted: false,
+      stashed_next_group: null,
+      stashed_exhausted: false,
+    },
+    needsDraw: true,
+    nextGroupIndex: nextSession.submissions.length,
+  };
+}
+
 type ComboAccumulator = {
   comboId: string;
   runDir: string;
@@ -137,7 +436,7 @@ type ComboAccumulator = {
   pickedImageKeys: Set<string>;
 };
 
-export function aggregateBlindResults(
+export function summarizeComboPreferences(
   submissions: BlindGroupSubmission[],
 ): BlindRankedCombo[] {
   const accumulators = new Map<string, ComboAccumulator>();
@@ -168,7 +467,7 @@ export function aggregateBlindResults(
   };
 
   for (const submission of submissions) {
-    if (submission.skipped === true) continue;
+    if (getSubmissionKind(submission) === "skipped") continue;
 
     const selectedSlots = new Set(submission.selected_slot_indexes);
     const comboOrderInSubmission: string[] = [];
@@ -224,11 +523,10 @@ export function aggregateBlindResults(
     }
   }
 
-  const ranked: BlindRankedCombo[] = [];
+  const summary: BlindRankedCombo[] = [];
   for (const acc of accumulators.values()) {
-    if (acc.selectedCount <= 0) continue;
     const selectedSubjectKeys = [...acc.selectedSubjectKeys];
-    ranked.push({
+    summary.push({
       combo_id: acc.comboId,
       run_dir: acc.runDir,
       style_key: acc.styleKey,
@@ -244,18 +542,24 @@ export function aggregateBlindResults(
     });
   }
 
-  ranked.sort((a, b) => {
-    if (a.selected_subject_count !== b.selected_subject_count) {
-      return b.selected_subject_count - a.selected_subject_count;
-    }
-    if (a.selection_rate !== b.selection_rate) {
-      return b.selection_rate - a.selection_rate;
-    }
-    if (a.selected_count !== b.selected_count) {
-      return b.selected_count - a.selected_count;
-    }
-    return a.first_selected_order - b.first_selected_order;
-  });
+  return summary;
+}
 
-  return ranked;
+export function aggregateBlindResults(
+  submissions: BlindGroupSubmission[],
+): BlindRankedCombo[] {
+  return summarizeComboPreferences(submissions)
+    .filter((entry) => entry.selected_count > 0)
+    .sort((a, b) => {
+      if (a.selected_subject_count !== b.selected_subject_count) {
+        return b.selected_subject_count - a.selected_subject_count;
+      }
+      if (a.selection_rate !== b.selection_rate) {
+        return b.selection_rate - a.selection_rate;
+      }
+      if (a.selected_count !== b.selected_count) {
+        return b.selected_count - a.selected_count;
+      }
+      return a.first_selected_order - b.first_selected_order;
+    });
 }

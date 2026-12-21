@@ -5,9 +5,14 @@ import { useTranslations } from "next-intl";
 
 import {
   aggregateBlindResults,
-  createInitialBlindSession,
-  recordBlindGroupSubmission,
-  toggleSlotSelection,
+  applyDrawnGroup,
+  applyExhaustedDraw,
+  canRollbackPreviousGroup,
+  commitCurrentGroup,
+  countEffectiveSubmissions,
+  createInitialPickingFlow,
+  rollbackToPreviousGroup,
+  togglePickingSlot,
 } from "@/lib/blind-test/session";
 import {
   isBlindCandidateCard,
@@ -17,6 +22,7 @@ import {
   type BlindDrawRequest,
   type BlindDrawResponse,
   type BlindGroup,
+  type BlindGroupSubmissionAction,
   type BlindRevealedCombo,
   type BlindRevealedSampleImage,
   type BlindRevealRequest,
@@ -188,12 +194,7 @@ export function BlindTestClient() {
   const t = useTranslations("blindTest");
 
   const [phase, setPhase] = useState<BlindTestPhase>("start");
-  const [session, setSession] = useState<BlindSessionState>(() =>
-    createInitialBlindSession("free"),
-  );
-  const [currentGroup, setCurrentGroup] = useState<BlindGroup | null>(null);
-  const [selectedSlots, setSelectedSlots] = useState<number[]>([]);
-  const [exhausted, setExhausted] = useState(false);
+  const [flow, setFlow] = useState(() => createInitialPickingFlow("free"));
   const [results, setResults] = useState<BlindRevealedCombo[]>([]);
   const [completedGroups, setCompletedGroups] = useState(0);
   const [catalog, setCatalog] = useState<BlindCatalogResponse | null>(null);
@@ -276,67 +277,67 @@ export function BlindTestClient() {
     setIsDrawing(true);
     setErrorMessage(null);
 
-    const freshSession = createInitialBlindSession("free");
-    setSession(freshSession);
-    setCurrentGroup(null);
-    setSelectedSlots([]);
-    setExhausted(false);
+    const freshFlow = createInitialPickingFlow("free");
+    setFlow(freshFlow);
     setResults([]);
     setCompletedGroups(0);
 
-    const draw = await requestDraw(freshSession, 0);
+    const draw = await requestDraw(freshFlow.session, 0);
     if (!draw) {
       setErrorMessage(t("drawError"));
       setIsDrawing(false);
       return;
     }
 
-    if (draw.exhausted) {
-      setCurrentGroup(null);
-      setExhausted(true);
-    } else {
-      setCurrentGroup(draw.group);
-      setExhausted(false);
-    }
+    setFlow(
+      draw.exhausted
+        ? applyExhaustedDraw(freshFlow)
+        : applyDrawnGroup(freshFlow, draw.group),
+    );
     setPhase("picking");
     setIsDrawing(false);
   }
 
   function handleToggleSlot(slotIndex: number) {
     if (isDrawing || isRevealing) return;
-    setSelectedSlots((current) => toggleSlotSelection(current, slotIndex));
+    setFlow((current) => togglePickingSlot(current, slotIndex));
   }
 
-  async function handleSubmitGroup() {
-    if (!currentGroup || isDrawing || isRevealing) return;
+  async function handleSubmitGroup(action: BlindGroupSubmissionAction) {
+    if (!flow.current_group || isDrawing || isRevealing) return;
 
-    const nextSession = recordBlindGroupSubmission(
-      session,
-      currentGroup,
-      selectedSlots,
-    );
-    const nextGroupIndex = nextSession.submissions.length;
+    const commit = commitCurrentGroup(flow, action);
+    if (!commit.needsDraw) {
+      setErrorMessage(null);
+      setFlow(commit.nextFlow);
+      return;
+    }
+
     setIsDrawing(true);
     setErrorMessage(null);
 
-    const draw = await requestDraw(nextSession, nextGroupIndex);
+    const draw = await requestDraw(
+      commit.nextFlow.session,
+      commit.nextGroupIndex,
+    );
     if (!draw) {
       setErrorMessage(t("drawError"));
       setIsDrawing(false);
       return;
     }
 
-    setSession(nextSession);
-    setCompletedGroups(nextSession.submissions.length);
-    setSelectedSlots([]);
-    if (draw.exhausted) {
-      setCurrentGroup(null);
-      setExhausted(true);
-    } else {
-      setCurrentGroup(draw.group);
-      setExhausted(false);
-    }
+    setFlow(
+      draw.exhausted
+        ? applyExhaustedDraw(commit.nextFlow)
+        : applyDrawnGroup(commit.nextFlow, draw.group),
+    );
     setIsDrawing(false);
+  }
+
+  function handleRollback() {
+    if (isDrawing || isRevealing) return;
+    setErrorMessage(null);
+    setFlow((current) => rollbackToPreviousGroup(current));
   }
 
   async function handleReveal() {
@@ -344,8 +345,10 @@ export function BlindTestClient() {
     setIsRevealing(true);
     setErrorMessage(null);
 
-    const combos = aggregateBlindResults(session.submissions);
-    const groupsSubmitted = session.submissions.length;
+    const combos = aggregateBlindResults(flow.session.submissions);
+    const groupsSubmitted = countEffectiveSubmissions(
+      flow.session.submissions,
+    );
     const body: BlindRevealRequest = { combos };
 
     try {
@@ -371,10 +374,7 @@ export function BlindTestClient() {
 
   function handleRestart() {
     setPhase("start");
-    setSession(createInitialBlindSession("free"));
-    setCurrentGroup(null);
-    setSelectedSlots([]);
-    setExhausted(false);
+    setFlow(createInitialPickingFlow("free"));
     setResults([]);
     setCompletedGroups(0);
     setErrorMessage(null);
@@ -403,14 +403,17 @@ export function BlindTestClient() {
         ) : null}
         {phase === "picking" ? (
           <BlindTestStage
-            currentGroup={currentGroup}
-            exhausted={exhausted}
-            selectedSlots={selectedSlots}
+            currentGroup={flow.current_group}
+            exhausted={flow.exhausted}
+            selectedSlots={flow.selected_slots}
             isDrawing={isDrawing}
             isRevealing={isRevealing}
+            isEditingPrevious={flow.is_editing_previous}
+            canRollback={canRollbackPreviousGroup(flow)}
             errorMessage={errorMessage}
             onToggleSlot={handleToggleSlot}
             onSubmit={handleSubmitGroup}
+            onRollback={handleRollback}
             onReveal={handleReveal}
           />
         ) : null}
