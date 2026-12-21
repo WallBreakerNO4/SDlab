@@ -18,6 +18,7 @@ import {
   resolveScrollOffsetFromAnchor,
   saveScrollAnchor,
 } from "./virtual-grid-utils";
+import { lineNumberToVirtualRowIndex } from "./mobile-gallery-layout";
 
 type UseVirtualGridScrollOptions = {
   scrollElementRef: RefObject<HTMLDivElement | null>;
@@ -26,6 +27,7 @@ type UseVirtualGridScrollOptions = {
   rowHeight: number;
   runDir: string;
   scrollViewportWidth: number | null;
+  viewMode?: string;
   suppressPersistRef?: RefObject<boolean>;
   onHashLineNavigate?: (lineNumber: number, isInitial: boolean) => void;
 };
@@ -37,6 +39,7 @@ export function useVirtualGridScroll({
   rowHeight,
   runDir,
   scrollViewportWidth,
+  viewMode = "matrix",
   suppressPersistRef,
   onHashLineNavigate,
 }: UseVirtualGridScrollOptions) {
@@ -57,10 +60,13 @@ export function useVirtualGridScroll({
         return false;
       }
 
-      rowVirtualizer.scrollToIndex(lineNumber - 1, { align: "start" });
+      rowVirtualizer.scrollToIndex(
+        lineNumberToVirtualRowIndex(lineNumber, viewMode),
+        { align: "start" },
+      );
       return true;
     },
-    [gridYIndexes.length, rowVirtualizer],
+    [gridYIndexes.length, rowVirtualizer, viewMode],
   );
 
   const scrollToHashLine = useCallback(
@@ -121,12 +127,13 @@ export function useVirtualGridScroll({
       scrollElement.scrollTop,
       gridYIndexes,
       rowHeight,
+      viewMode,
     );
     if (!anchor) return;
 
     saveScrollAnchor(runDir, anchor);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollElementRef is a stable ref
-  }, [gridYIndexes, rowHeight, runDir, suppressPersistRef]);
+  }, [gridYIndexes, rowHeight, runDir, suppressPersistRef, viewMode]);
 
   useLayoutEffect(() => {
     if (didRestoreScrollRef.current) {
@@ -151,6 +158,7 @@ export function useVirtualGridScroll({
       anchor,
       gridYIndexes,
       rowHeight,
+      viewMode,
     );
     if (targetOffset === null) {
       return;
@@ -164,6 +172,7 @@ export function useVirtualGridScroll({
     runDir,
     scrollToHashLine,
     scrollViewportWidth,
+    viewMode,
   ]);
 
   useEffect(() => {

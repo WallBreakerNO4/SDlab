@@ -7,7 +7,10 @@ export function SiteFooter() {
   const year = new Date().getFullYear();
 
   return (
-    <footer className="text-muted-foreground w-full shrink-0 border-t pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] text-center text-[11px] flex flex-wrap items-center justify-center gap-x-2">
+    <footer
+      data-site-footer="true"
+      className="text-muted-foreground w-full shrink-0 border-t pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] text-center text-[11px] flex flex-wrap items-center justify-center gap-x-2"
+    >
       <span>{t("copyright", { year })}</span>
       <span className="hidden sm:inline">·</span>
       <Link

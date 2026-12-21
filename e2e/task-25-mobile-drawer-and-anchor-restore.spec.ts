@@ -22,10 +22,10 @@ const MOBILE_VIEWPORT = { width: 390, height: 844 };
 type DrawerPanel = "scene" | "search" | "favorites" | "tools";
 
 const DRAWER_TRIGGER_TEST_IDS: Record<DrawerPanel, string> = {
-  scene: "run-grid-mobile-scene-trigger",
+  scene: "run-grid-mobile-tools",
   search: "run-grid-mobile-search-trigger",
   favorites: "run-grid-mobile-favorites-trigger",
-  tools: "run-grid-narrow-tools",
+  tools: "run-grid-mobile-tools",
 };
 
 function buildSceneSvg({
@@ -81,6 +81,34 @@ async function readRowHeight(page: Page) {
     )
     .toBeGreaterThan(0);
   return Number((await runGrid(page).getAttribute("data-row-height")) ?? "0");
+}
+
+async function readRowsPerVirtualRow(page: Page) {
+  return Number(
+    (await runGrid(page).getAttribute("data-rows-per-virtual-row")) ?? "1",
+  );
+}
+
+async function scrollToVirtualRowForYIndex(
+  page: Page,
+  yIndex: number,
+  offsetRatio = 0,
+) {
+  const rowHeight = await readRowHeight(page);
+  const rowsPerVirtualRow = await readRowsPerVirtualRow(page);
+  const virtualRow = Math.floor(yIndex / rowsPerVirtualRow);
+  await scrollEl(page).evaluate(
+    (element, top) => {
+      element.scrollTop = top;
+    },
+    rowHeight * virtualRow + rowHeight * offsetRatio,
+  );
+}
+
+function lineNumberBadge(row: Locator) {
+  return row.locator(
+    '[data-testid="run-grid-gallery-line-number"], [data-testid="single-column-line-number"]',
+  );
 }
 
 async function waitForAnimationFrames(page: Page, frames = 2) {
@@ -263,6 +291,9 @@ async function expectRestoredFocus(page: Page, testId: string) {
 async function openDrawer(page: Page, panel: DrawerPanel) {
   await page.getByTestId(DRAWER_TRIGGER_TEST_IDS[panel]).click();
   await expect(drawer(page)).toBeVisible();
+  if (panel === "scene") {
+    await page.getByTestId("mobile-drawer-tab-scene").click();
+  }
   await expect(drawer(page)).toHaveAttribute("data-drawer-panel", panel);
 }
 
@@ -422,26 +453,25 @@ test.describe("task 25: fixed mobile actions and mutually exclusive drawers", ()
       });
       await gotoModelDetail(page);
       await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
       const controls = [
-        page.getByTestId("run-grid-mobile-scene-trigger"),
+        page.getByTestId("run-grid-mobile-view-toggle"),
         page.getByTestId("run-grid-mobile-search-trigger"),
         page.getByTestId("run-grid-mobile-favorites-trigger"),
-        page.getByTestId("run-grid-narrow-tools"),
-        page.getByTestId("run-grid-view-single"),
-        page.getByTestId("run-grid-view-matrix"),
-        page.getByTestId("run-grid-scene-prev"),
-        page.getByTestId("run-grid-scene-next"),
+        page.getByTestId("run-grid-mobile-tools"),
       ];
       for (const [index, control] of controls.entries()) {
         await expectMinTouchTarget(control, `主操作 ${index}`);
       }
+      for (const testId of ["run-grid-scene-prev", "run-grid-scene-next"]) {
+        const box = await page.getByTestId(testId).boundingBox();
+        expect(box, `${testId} 缺少 boundingBox`).not.toBeNull();
+        expect(box!.height, `${testId} 高度不足 32px`).toBeGreaterThanOrEqual(31.5);
+        expect(box!.width, `${testId} 宽度不足 32px`).toBeGreaterThanOrEqual(31.5);
+      }
 
-      const rowHeight = await readRowHeight(page);
-      await scrollEl(page).evaluate((element, top) => {
-        element.scrollTop = top;
-      }, rowHeight * 32 + rowHeight / 2);
+      await scrollToVirtualRowForYIndex(page, 32, 0.5);
       await waitForVisibleRowIncluding(page, 32);
 
       for (const [index, control] of controls.entries()) {
@@ -501,7 +531,7 @@ test.describe("task 25: fixed mobile actions and mutually exclusive drawers", ()
     // 关闭按钮
     await page.getByTestId("mobile-tools-drawer-close").click();
     await expect(drawer(page)).toBeHidden();
-    await expectRestoredFocus(page, "run-grid-narrow-tools");
+    await expectRestoredFocus(page, "run-grid-mobile-tools");
     expect(
       await page.evaluate(
         () =>
@@ -522,7 +552,7 @@ test.describe("task 25: fixed mobile actions and mutually exclusive drawers", ()
       .getByTestId("mobile-tools-drawer-backdrop")
       .click({ position: { x: 8, y: 8 } });
     await expect(drawer(page)).toBeHidden();
-    await expectRestoredFocus(page, "run-grid-narrow-tools");
+    await expectRestoredFocus(page, "run-grid-mobile-tools");
 
     // Escape + 焦点陷阱
     await openDrawer(page, "favorites");
@@ -546,7 +576,7 @@ test.describe("task 25: fixed mobile actions and mutually exclusive drawers", ()
     await openDrawer(page, "scene");
     await page.keyboard.press("Escape");
     await expect(drawer(page)).toBeHidden();
-    await expectRestoredFocus(page, "run-grid-mobile-scene-trigger");
+    await expectRestoredFocus(page, "run-grid-mobile-tools");
 
     // 窄屏下 "/" 与 Ctrl/Cmd+F 打开搜索抽屉并聚焦搜索框
     const mobileSearchInput = page.getByPlaceholder(
@@ -603,9 +633,9 @@ test.describe("task 25: navigation, search, favorites jumps", () => {
     await expect(targetRow).toHaveAttribute("data-highlighted", "true");
     await expect(targetRow).toHaveAttribute("data-highlight-state", "ready");
     await expect(
-      targetRow.getByTestId("single-column-line-number"),
+      lineNumberBadge(targetRow),
     ).toHaveText(`#${targetLine}`);
-    await expectRestoredFocus(page, "run-grid-narrow-tools");
+    await expectRestoredFocus(page, "run-grid-mobile-tools");
   });
 
   test("搜索画师串并选择结果自动关闭、定位高亮并立即继续比较", async ({
@@ -644,7 +674,7 @@ test.describe("task 25: navigation, search, favorites jumps", () => {
     await expect(targetRow).toHaveAttribute("data-highlighted", "true");
     await expect(targetRow).toHaveAttribute("data-highlight-state", "ready");
     await expect(
-      targetRow.getByTestId("single-column-artist-card"),
+      targetRow.getByTestId("run-grid-gallery-card"),
     ).toBeVisible();
 
     // 抽屉关闭后没有模态遮挡，可立即继续切换场景比较
@@ -800,7 +830,7 @@ test.describe("task 25: navigation, search, favorites jumps", () => {
     await expect(targetRow).toHaveAttribute("data-highlighted", "true");
     await expect(targetRow).toHaveAttribute("data-highlight-state", "ready");
     await expect(
-      targetRow.getByTestId("single-column-line-number"),
+      lineNumberBadge(targetRow),
     ).toHaveText(`#${favoriteLineNumber}`);
     await expectRestoredFocus(page, "run-grid-mobile-favorites-trigger");
   });
@@ -864,12 +894,14 @@ test.describe("task 25: deep link restore and async row alignment", () => {
     expect(initialRowHeight).toBeGreaterThan(0);
 
     // 目标行 manifest 未返回时：已定位到估算的逻辑虚拟槽位，未跳回顶部
+    const rowsPerVirtualRow = await readRowsPerVirtualRow(page);
+    const targetVirtualRow = Math.floor(targetListIndex / rowsPerVirtualRow);
     const initialScrollTop = await scrollEl(page).evaluate(
       (element) => element.scrollTop,
     );
-    expect(initialScrollTop).toBeGreaterThan(initialRowHeight * 25);
+    expect(initialScrollTop).toBeGreaterThan(initialRowHeight * 10);
     expect(
-      Math.abs(initialScrollTop - targetListIndex * initialRowHeight),
+      Math.abs(initialScrollTop - targetVirtualRow * initialRowHeight),
     ).toBeLessThanOrEqual(initialRowHeight);
     const pendingRow = page.locator(
       `[data-testid="run-grid-row"][data-row-index="${targetYIndex}"]`,
@@ -908,7 +940,7 @@ test.describe("task 25: deep link restore and async row alignment", () => {
       `[data-testid="run-grid-row"][data-row-index="${targetYIndex}"]`,
     );
     await expect(readyRow).toBeVisible();
-    await expect(readyRow.getByTestId("single-column-line-number")).toHaveText(
+    await expect(lineNumberBadge(readyRow)).toHaveText(
       `#${targetLine}`,
     );
     const image = readyRow.getByTestId("run-grid-image").first();
@@ -927,9 +959,16 @@ test.describe("task 25: deep link restore and async row alignment", () => {
     const alignedScrollTop = await scrollEl(page).evaluate(
       (element) => element.scrollTop,
     );
+    const alignedMetrics = await scrollEl(page).evaluate((element) => ({
+      maxScroll: Math.max(0, element.scrollHeight - element.clientHeight),
+    }));
+    const expectedAlignedTop = Math.min(
+      targetVirtualRow * newRowHeight,
+      alignedMetrics.maxScroll,
+    );
     expect(
-      Math.abs(alignedScrollTop - targetListIndex * newRowHeight),
-      `二次对齐 scrollTop=${alignedScrollTop}, 目标=${targetListIndex * newRowHeight}`,
+      Math.abs(alignedScrollTop - expectedAlignedTop),
+      `二次对齐 scrollTop=${alignedScrollTop}, 目标=${expectedAlignedTop}`,
     ).toBeLessThanOrEqual(16);
     await expect(page).toHaveURL(
       new RegExp(`\\?scene=2#${targetLine}$`),
@@ -1020,7 +1059,7 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
       Math.abs(afterDrawerSceneSwitch - afterTopSceneSwitch),
     ).toBeLessThanOrEqual(Math.max(rowHeight, 48));
     await waitForVisibleRowIncluding(page, targetYIndex);
-    await expectRestoredFocus(page, "run-grid-mobile-scene-trigger");
+    await expectRestoredFocus(page, "run-grid-mobile-tools");
   });
 
   test("横竖屏旋转保留当前画师行与场景，切宽屏自动收起移动抽屉", async ({
@@ -1064,7 +1103,7 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
       timeout: 5_000,
     });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "1");
     await expect(drawer(page)).toHaveCount(0);
     await waitForVisibleRowIncluding(page, 30);
@@ -1174,7 +1213,7 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
       timeout: 5_000,
     });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await waitForVisibleRowIncluding(page, targetYIndex);
     await expect(
       page.locator(
@@ -1183,7 +1222,7 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
     ).toHaveAttribute("data-highlight-state", "ready");
   });
 
-  test("单列 ↔ 矩阵手动切换保留当前画师行、场景与浏览位置", async ({
+  test("画廊 ↔ 紧凑矩阵手动切换保留当前画师行、场景与浏览位置", async ({
     page,
   }) => {
     await page.setViewportSize(MOBILE_VIEWPORT);
@@ -1192,12 +1231,10 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
       rowCount: 60,
     });
     await gotoModelDetail(page);
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
-    const anchorYIndex = 25;
-    const rowHeight = await readRowHeight(page);
-    await scrollEl(page).evaluate((element, top) => {
-      element.scrollTop = top;
-    }, rowHeight * anchorYIndex + rowHeight / 2);
+    const anchorYIndex = 24;
+    await scrollToVirtualRowForYIndex(page, anchorYIndex, 0.5);
     await waitForVisibleRowIncluding(page, anchorYIndex);
 
     await page
@@ -1206,7 +1243,8 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "1");
     await expect.poll(() => new URL(page.url()).searchParams.get("scene")).toBe("1");
 
-    await page.getByTestId("run-grid-view-matrix").click();
+    const viewToggle = page.getByTestId("run-grid-mobile-view-toggle");
+    await viewToggle.click();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "1");
     await waitForVisibleRowIncluding(page, anchorYIndex);
@@ -1216,8 +1254,8 @@ test.describe("task 25: scene, rotation and view mode anchor retention", () => {
     expect(new URL(page.url()).searchParams.get("scene")).toBe("1");
     await assertNoPageHorizontalOverflow(page);
 
-    await page.getByTestId("run-grid-view-single").click();
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await viewToggle.click();
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "1");
     await waitForVisibleRowIncluding(page, anchorYIndex);
     expect(
@@ -1262,7 +1300,7 @@ test.describe("task 25: responsive matrix, zoom and desktop regression", () => {
         );
         await expect(runGrid(page)).toHaveAttribute(
           "data-view-mode",
-          viewport.narrow ? "single" : "matrix",
+          viewport.narrow ? "gallery" : "matrix",
         );
         await assertNoPageHorizontalOverflow(page);
 
@@ -1374,7 +1412,7 @@ test.describe("task 25: review regression coverage", () => {
     });
     await gotoModelDetail(page);
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     const storageKey = `sd-style-lab:model-grid-anchor:${MOCK_MODEL_VIEW_RUN_DIR}`;
     const readStoredYIndex = () =>
@@ -1385,11 +1423,8 @@ test.describe("task 25: review regression coverage", () => {
         return typeof parsed.yIndex === "number" ? parsed.yIndex : null;
       }, storageKey);
 
-    const rowHeight = await readRowHeight(page);
-    const initialYIndex = 25;
-    await scrollEl(page).evaluate((element, top) => {
-      element.scrollTop = top;
-    }, rowHeight * initialYIndex + rowHeight / 2);
+    const initialYIndex = 24;
+    await scrollToVirtualRowForYIndex(page, initialYIndex, 0.5);
     await waitForVisibleRowIncluding(page, initialYIndex);
     await expect.poll(readStoredYIndex).toBe(initialYIndex);
 
@@ -1404,12 +1439,10 @@ test.describe("task 25: review regression coverage", () => {
 
     await page.getByTestId("mobile-tools-drawer-close").click();
     await expect(drawer(page)).toBeHidden();
-    await expectRestoredFocus(page, "run-grid-narrow-tools");
+    await expectRestoredFocus(page, "run-grid-mobile-tools");
 
     const nextYIndex = 42;
-    await scrollEl(page).evaluate((element, top) => {
-      element.scrollTop = top;
-    }, rowHeight * nextYIndex + rowHeight / 2);
+    await scrollToVirtualRowForYIndex(page, nextYIndex, 0.5);
     await waitForVisibleRowIncluding(page, nextYIndex);
     await expect
       .poll(readStoredYIndex, { timeout: 10_000 })

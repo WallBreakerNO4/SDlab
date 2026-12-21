@@ -25,6 +25,8 @@ export interface ComparisonSyncControlsProps {
   onSyncModeChange: (nextMode: ComparisonSyncMode) => void;
   /** 移动端触控尺寸（热区 ≥44px）与紧凑排布 */
   touchFriendly?: boolean;
+  /** 移动端矩阵顶栏单行紧凑控制条（视觉高度 36px） */
+  compact?: boolean;
   className?: string;
 }
 
@@ -41,38 +43,51 @@ export function getMobileBrowseModeLabel(
   return t("mobileMatrixMode");
 }
 
+export function getMobileBrowseModeShortLabel(
+  t: StyleFavoritesTranslate,
+  mode: FavoritesMobileBrowseMode,
+): string {
+  if (mode === "single") return t("mobileSingleModelShort");
+  if (mode === "pair") return t("mobilePairCompareShort");
+  return t("mobileMatrixShort");
+}
+
 export function ComparisonSyncControls({
   syncMode,
   syncModeHydrated,
   onSyncModeChange,
   touchFriendly = false,
+  compact = false,
   className,
 }: ComparisonSyncControlsProps) {
   const t = useTranslations("styleFavorites");
   const [helpOpen, setHelpOpen] = useState(false);
-  const itemClassName = touchFriendly
-    ? "min-h-11 min-w-11 px-3 focus-visible:ring-2 focus-visible:ring-ring"
-    : "focus-visible:ring-2 focus-visible:ring-ring";
+  const itemClassName = compact
+    ? "h-9 min-h-9 min-w-9 px-1.5 text-[10px] focus-visible:ring-2 focus-visible:ring-ring"
+    : touchFriendly
+      ? "min-h-11 min-w-11 px-3 focus-visible:ring-2 focus-visible:ring-ring"
+      : "focus-visible:ring-2 focus-visible:ring-ring";
 
   return (
     <div
       data-testid="comparison-sync-controls"
       className={cn(
-        "flex min-w-0 max-w-full flex-wrap items-center gap-1.5",
+        "flex min-w-0 max-w-full items-center",
+        compact ? "shrink-0 flex-nowrap gap-0.5" : "flex-wrap gap-1.5",
         className,
       )}
     >
       <ToggleGroup
         type="single"
         variant="outline"
-        size={touchFriendly ? "default" : "sm"}
+        size={compact ? "sm" : touchFriendly ? "default" : "sm"}
         value={getComparisonSyncModeToggleValue(syncMode, syncModeHydrated)}
         onValueChange={(value) => {
           if (isComparisonSyncMode(value)) onSyncModeChange(value);
         }}
         aria-label={t("syncMode")}
         aria-busy={!syncModeHydrated}
-        className="min-w-0 max-w-full"
+        className={cn("min-w-0 max-w-full", compact && "shrink-0")}
       >
         <ToggleGroupItem
           value="cell"
@@ -104,9 +119,15 @@ export function ComparisonSyncControls({
             size="icon"
             aria-label={t("syncModeHelpTitle")}
             data-testid="comparison-sync-help-trigger"
-            className="min-h-11 min-w-11 shrink-0 text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              "shrink-0 text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring",
+              compact ? "h-9 min-h-9 w-9 min-w-9" : "min-h-11 min-w-11",
+            )}
           >
-            <Info className="size-4" aria-hidden="true" />
+            <Info
+              className={compact ? "size-3.5" : "size-4"}
+              aria-hidden="true"
+            />
           </Button>
         </PopoverTrigger>
         <PopoverContent

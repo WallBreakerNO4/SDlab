@@ -425,8 +425,17 @@ export default function PromptBrowserPage() {
           return
         }
         e.preventDefault()
-        searchInput?.focus()
-        searchInput?.select()
+        if (searchInput && searchInput.getClientRects().length > 0) {
+          searchInput.focus()
+          searchInput.select()
+        } else {
+          const toggle = document.querySelector<HTMLButtonElement>(
+            "[data-prompt-search-toggle]",
+          )
+          if (toggle) {
+            toggle.click()
+          }
+        }
       }
     }
 
@@ -496,7 +505,10 @@ export default function PromptBrowserPage() {
 
   return (
     <>
-      <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div
+        data-hide-mobile-footer="true"
+        className="flex h-full min-h-0 flex-col overflow-hidden"
+      >
         <PromptTopBar
           files={fileIndex?.files || []}
           currentFileId={currentFileId}

@@ -54,7 +54,8 @@
     "navigationSection": "Pages",
     "preferencesSection": "Preferences",
     "accountSection": "Account",
-    "close": "Close"
+    "close": "Close",
+    "mobileDesktopNotice": "Optimized for desktop for the best experience — mobile browsing is still supported."
   },
   "home": {
     "badge": "Stable Diffusion Research",
@@ -110,7 +111,11 @@
     "guide": "Usage guide",
     "inProgressBanner": "This model is still being evaluated. Full results are coming — you can browse the partial results in the meantime.",
     "statusInProgress": "In progress",
-    "statusComplete": "Complete"
+    "statusComplete": "Complete",
+    "backHome": "Back to home",
+    "openModelInfo": "Open model info",
+    "infoButton": "Info",
+    "closeInfo": "Close model info"
   },
   "virtualGrid": {
     "toolsLabel": "Tools",
@@ -160,6 +165,14 @@
     "mobileSearchAction": "Search",
     "mobileFavoritesAction": "Favorites",
     "mobileToolsAction": "Tools",
+    "mobileGalleryView": "Gallery",
+    "mobileMatrixView": "Matrix",
+    "switchToGalleryLabel": "Switch to gallery view",
+    "switchToMatrixLabel": "Switch to matrix view",
+    "compactSizeSmall": "3 cols",
+    "compactSizeMedium": "2 cols",
+    "compactSizeLarge": "Large",
+    "compactMatrixHint": "{count} scenes · swipe",
     "drawerDescription": "Switch scene, search artist prompts, jump to a row, or view favorites",
     "drawerSceneTitle": "Select Scene",
     "drawerSearchTitle": "Search Artist Prompts",
@@ -239,6 +252,9 @@
     "expandSection": "Expand section",
     "collapseSection": "Collapse section",
     "openSettings": "Open settings",
+    "openSearch": "Search",
+    "closeSearch": "Close search",
+    "clearAndCollapseSearch": "Clear and close search",
     "settingsTitle": "Settings",
     "settingsDescription": "Adjust search, matching and weight options.",
     "close": "Close",
@@ -253,6 +269,7 @@
     "copied": "Copied",
     "copyFailed": "Copy failed",
     "modelLabel": "Target Model",
+    "targetModelHint": "Sets the copy format and available weight modes.",
     "fileLabel": "Select Codex",
     "filterScopeLabel": "Search scope",
     "filterScopeAll": "All",
@@ -347,6 +364,9 @@
     ,"viewerOpenModelRow": "Go to model row {line}"
     ,"mobilePairCompareMode": "Side-by-side"
     ,"mobileMatrixMode": "Full matrix"
+    ,"mobileSingleModelShort": "Single"
+    ,"mobilePairCompareShort": "Pair"
+    ,"mobileMatrixShort": "Matrix"
     ,"mobilePairModelALabel": "Model A"
     ,"mobilePairModelBLabel": "Model B"
     ,"mobilePairSelectModelA": "Select Model A"

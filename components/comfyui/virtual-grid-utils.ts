@@ -10,6 +10,12 @@ import type {
   SavedScrollAnchor,
   VariantSources,
 } from "./virtual-grid-types";
+import {
+  getListIndexesForVirtualRow,
+  getVirtualRowCount,
+  getVirtualRowIndexForListIndex,
+  isGalleryViewMode,
+} from "./mobile-gallery-layout";
 
 const SCROLL_ANCHOR_STORAGE_VERSION = 1 as const;
 const SCROLL_ANCHOR_STORAGE_PREFIX = "sd-style-lab:model-grid-anchor:";
@@ -167,6 +173,7 @@ export function buildScrollAnchor(
   scrollOffset: number,
   yIndexes: number[],
   rowHeight: number,
+  viewMode: string = "matrix",
 ): SavedScrollAnchor | null {
   if (
     !Number.isFinite(scrollOffset) ||
@@ -177,18 +184,28 @@ export function buildScrollAnchor(
     return null;
   }
 
-  const listIndex = clampNumber(
+  const virtualRowCount = getVirtualRowCount(yIndexes.length, viewMode);
+  if (virtualRowCount <= 0) return null;
+
+  const virtualRowIndex = clampNumber(
     Math.floor(scrollOffset / rowHeight),
     0,
-    yIndexes.length - 1,
+    virtualRowCount - 1,
   );
+  const listIndexes = getListIndexesForVirtualRow(
+    virtualRowIndex,
+    yIndexes.length,
+    viewMode,
+  );
+  const listIndex = listIndexes[0];
+  if (listIndex === undefined) return null;
   const yIndex = yIndexes[listIndex];
   if (typeof yIndex !== "number" || !Number.isFinite(yIndex) || yIndex < 0) {
     return null;
   }
 
   const rowOffsetRatio = clampRowOffsetRatio(
-    (scrollOffset - listIndex * rowHeight) / rowHeight,
+    (scrollOffset - virtualRowIndex * rowHeight) / rowHeight,
   );
 
   return {
@@ -202,6 +219,7 @@ export function resolveScrollOffsetFromAnchor(
   anchor: SavedScrollAnchor,
   yIndexes: number[],
   rowHeight: number,
+  viewMode: string = "matrix",
 ): number | null {
   if (!Number.isFinite(rowHeight) || rowHeight <= 0 || yIndexes.length === 0) {
     return null;
@@ -214,7 +232,10 @@ export function resolveScrollOffsetFromAnchor(
       nextIndex === -1 ? yIndexes.length - 1 : Math.max(0, nextIndex - 1);
   }
 
-  return listIndex * rowHeight + anchor.rowOffsetRatio * rowHeight;
+  const virtualRowIndex = isGalleryViewMode(viewMode)
+    ? getVirtualRowIndexForListIndex(listIndex, viewMode)
+    : listIndex;
+  return virtualRowIndex * rowHeight + anchor.rowOffsetRatio * rowHeight;
 }
 
 function getSeedString(value: unknown): string | null {

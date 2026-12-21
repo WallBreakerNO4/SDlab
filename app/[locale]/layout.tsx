@@ -12,6 +12,7 @@ import "../globals.css";
 
 import { AuthProvider } from "@/components/auth-provider";
 import { JsonLdWebsite } from "@/components/json-ld";
+import { MobileDesktopNotice } from "@/components/mobile-desktop-notice";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { UserPreferencesProvider } from "@/components/user-preferences-provider";
@@ -165,12 +166,15 @@ export default async function LocaleLayout({
                   <div className="min-h-0 flex-1">{children}</div>
                   <SiteFooter />
                 </div>
+                <MobileDesktopNotice />
                 <Toaster
                   position="bottom-left"
                   offset={{
+                    top: "calc(env(safe-area-inset-top) + 3.5rem)",
                     bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
                   }}
                   mobileOffset={{
+                    top: "calc(env(safe-area-inset-top) + 3.5rem)",
                     bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
                   }}
                 />

@@ -1556,7 +1556,7 @@ test.describe("task 26: 锁定态与按需加载守卫", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(cellOpenButton(page, 0)).toBeVisible({ timeout: 10_000 });
     await waitForAnimationFrames(page, 3);
 
@@ -2238,7 +2238,7 @@ test.describe("task 26: 非连续 y_indexes 双轴切换", () => {
 });
 
 test.describe("task 26: 聚焦恢复精确列", () => {
-  test("矩阵模式 X0 为空时从 X1 打开并在视口变化后关闭仍聚焦 X1", async ({
+  test("矩阵模式 X0 为空时从 X1 打开并在视口变化后关闭仍聚焦对应画廊卡片预览按钮", async ({
     page,
   }) => {
     test.slow();
@@ -2266,7 +2266,7 @@ test.describe("task 26: 聚焦恢复精确列", () => {
     ).toHaveAttribute("src", /\/media\/1-0\/display_webp\.webp$/);
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
 
@@ -2281,11 +2281,11 @@ test.describe("task 26: 聚焦恢复精确列", () => {
             rowIndex: info.rowIndex,
           };
         },
-        { timeout: 5_000, message: "关闭查看器后应聚焦回原列 X1 的预览按钮" },
+        { timeout: 5_000, message: "关闭查看器后应聚焦回对应卡片的预览按钮" },
       )
       .toEqual({
-        testId: "run-grid-preview-open-btn",
-        xIndex: "1",
+        testId: "run-grid-gallery-prompt",
+        xIndex: null,
         rowIndex: "0",
       });
   });

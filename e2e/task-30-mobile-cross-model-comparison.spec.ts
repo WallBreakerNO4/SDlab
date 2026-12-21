@@ -41,6 +41,7 @@ const LOCALE_COPY = {
     inProgressBadge: "评测中",
     loadMore: "加载更多",
     remove: "取消收藏",
+    matrixScrollHint: "可左右滑动查看全部已完结评测",
   },
   en: {
     singleMode: "Single model",
@@ -59,6 +60,7 @@ const LOCALE_COPY = {
     inProgressBadge: "In progress",
     loadMore: "Load more",
     remove: "Remove from favorites",
+    matrixScrollHint: "Swipe horizontally to browse all completed evaluations",
   },
 } as const;
 
@@ -1000,6 +1002,14 @@ async function expectTouchTargetAtLeast44(locator: Locator, label: string) {
   expect(box, `${label} 缺少 boundingBox`).not.toBeNull();
   expect(box!.width, `${label} 宽度不足 44px`).toBeGreaterThanOrEqual(43.5);
   expect(box!.height, `${label} 高度不足 44px`).toBeGreaterThanOrEqual(43.5);
+}
+
+async function expectCompactTouchTarget(locator: Locator, label: string) {
+  await expect(locator, `${label} 应可见`).toBeVisible();
+  const box = await locator.boundingBox();
+  expect(box, `${label} 缺少 boundingBox`).not.toBeNull();
+  expect(box!.width, `${label} 宽度不足 36px`).toBeGreaterThanOrEqual(35.5);
+  expect(box!.height, `${label} 高度不足 36px`).toBeGreaterThanOrEqual(35.5);
 }
 
 async function expectNoCjkText(locator: Locator, label: string) {
@@ -2554,10 +2564,18 @@ test.describe("task 30: bilingual, eight viewports, zoom, keyboard and desktop",
           const matrixMenuTrigger = page.getByTestId(
             "favorites-mobile-matrix-model-menu-trigger",
           );
-          await expectTouchTargetAtLeast44(
+          await expectCompactTouchTarget(
             matrixMenuTrigger,
             `${locale} ${viewport.name} 矩阵模型菜单`,
           );
+          const matrixHeader = page.getByTestId("favorites-mobile-header");
+          const matrixHeaderBox = await matrixHeader.boundingBox();
+          expect(matrixHeaderBox, `${locale} ${viewport.name} 矩阵顶栏缺少 boundingBox`).not.toBeNull();
+          expect(
+            matrixHeaderBox!.height,
+            `${locale} ${viewport.name} 矩阵顶栏应压紧到 100px 以内`,
+          ).toBeLessThanOrEqual(100);
+          await expect(matrixHeader).not.toContainText(copy.matrixScrollHint);
           await expect(
             page.getByTestId("comparison-in-progress-note"),
           ).toHaveText(copy.inProgressNote);
@@ -2835,7 +2853,11 @@ test.describe("task 30: bilingual, eight viewports, zoom, keyboard and desktop",
             } else if (
               element.closest('[data-testid="favorites-mobile-mode-bar"]')
             ) {
-              key = `mode:${element.textContent?.trim() ?? ""}`;
+              key = `mode:${
+                element.getAttribute("aria-label") ??
+                element.textContent?.trim() ??
+                ""
+              }`;
             }
             return {
               key,
@@ -2932,7 +2954,11 @@ test.describe("task 30: bilingual, eight viewports, zoom, keyboard and desktop",
           } else if (
             element.closest('[data-testid="favorites-mobile-mode-bar"]')
           ) {
-            key = `mode:${element.textContent?.trim() ?? ""}`;
+            key = `mode:${
+              element.getAttribute("aria-label") ??
+              element.textContent?.trim() ??
+              ""
+            }`;
           }
           return {
             key,

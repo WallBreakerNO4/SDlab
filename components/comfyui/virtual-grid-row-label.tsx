@@ -40,6 +40,8 @@ type VirtualGridRowLabelProps = {
   favoriteStar?: FavoriteStarState | null;
   variant?: VirtualGridViewMode;
   compact?: boolean;
+  /** 窄屏紧凑矩阵行头贴合可视视口宽，横滑时 sticky-left 固定在视野左侧。 */
+  compactHeaderWidth?: number | null;
   expanded?: boolean;
   onViewFullPrompt?: () => void;
 };
@@ -424,6 +426,7 @@ export function VirtualGridRowLabel({
   favoriteStar,
   variant = "matrix",
   compact = false,
+  compactHeaderWidth = null,
   expanded = false,
   onViewFullPrompt,
 }: VirtualGridRowLabelProps) {
@@ -447,64 +450,83 @@ export function VirtualGridRowLabel({
     Boolean(onViewFullPrompt) && (hasPromptParts || hasValidLegacy);
 
   if (isCompactMatrix) {
-    const compactStar = favoriteStar ? (
-      <FavoriteStarButton
-        state={favoriteStar}
-        className="h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 whitespace-normal"
-      />
-    ) : null;
+    const compactSummary = artist ?? commonPrompt ?? legacyLabel;
+    const hasCompactSummary =
+      compactSummary.trim().length > 0 && compactSummary.trim() !== "-";
+    const compactCopyAction = artist
+      ? {
+          value: artist,
+          kind: "artist" as const,
+          label: t("copyArtist"),
+        }
+      : commonPrompt
+        ? {
+            value: commonPrompt,
+            kind: "common" as const,
+            label: t("copyCommonPrompt"),
+          }
+        : legacyLabel.trim().length > 0 && legacyLabel.trim() !== "-"
+          ? { value: legacyLabel, kind: null, label: t("copyPrompt") }
+          : null;
 
     return (
       <div
-        className="bg-background/95 supports-backdrop-filter:bg-background/80 sticky left-0 z-20 flex h-full w-full min-w-0 flex-col gap-1 overflow-hidden border-r border-border/40 px-1 py-1 backdrop-blur"
+        className="bg-background/95 supports-backdrop-filter:bg-background/80 sticky left-0 z-20 flex h-7 w-full min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/40 px-1.5 backdrop-blur"
+        style={
+          compactHeaderWidth && compactHeaderWidth > 0
+            ? { width: `${compactHeaderWidth}px` }
+            : undefined
+        }
         data-testid="run-grid-y-label"
       >
-        <div className="flex w-full min-w-0 items-center justify-between gap-1">
-          <span
-            data-testid="run-grid-row-number"
-            className="text-foreground shrink-0 font-mono text-xs font-semibold"
-          >
-            #{virtualRowIndex + 1}
-          </span>
-          {compactStar}
-        </div>
+        <span
+          data-testid="run-grid-row-number"
+          className="text-foreground shrink-0 font-mono text-[11px] font-semibold"
+        >
+          #{virtualRowIndex + 1}
+        </span>
         <button
           type="button"
           data-testid="run-grid-view-full-prompt"
           aria-label={t("viewFullPrompt")}
           title={t("viewFullPrompt")}
           onClick={() => onViewFullPrompt?.()}
-          className="flex min-h-[44px] w-full min-w-0 flex-1 cursor-pointer flex-col items-start gap-1 overflow-hidden rounded-sm px-1 py-1 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          className="flex h-6 min-w-0 flex-1 cursor-pointer items-center truncate rounded-sm px-0.5 text-left font-mono text-[11px] leading-none text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          data-highlight-term={highlightTerm}
         >
-          {hasPromptParts ? (
-            <div className="flex w-full min-w-0 flex-col gap-1">
-              {artist ? (
-                <div className="min-w-0" data-testid="run-grid-artist-prompt">
-                  <span className="text-foreground/70 block text-[9px] font-semibold uppercase">
-                    {t("artistLabel")}
-                  </span>
-                  <p className="text-muted-foreground line-clamp-2 min-w-0 font-mono text-[10px] leading-snug whitespace-normal wrap-break-word [overflow-wrap:anywhere]">
-                    {renderHighlightedText(artist, highlightTerm)}
-                  </p>
-                </div>
-              ) : null}
-              {commonPrompt ? (
-                <div className="min-w-0" data-testid="run-grid-common-prompt">
-                  <span className="text-foreground/70 block text-[9px] font-semibold uppercase">
-                    {t("commonPromptLabel")}
-                  </span>
-                  <p className="text-muted-foreground line-clamp-2 min-w-0 font-mono text-[10px] leading-snug whitespace-normal wrap-break-word [overflow-wrap:anywhere]">
-                    {renderHighlightedText(commonPrompt, highlightTerm)}
-                  </p>
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <p className="text-muted-foreground line-clamp-3 min-w-0 font-mono text-[10px] leading-relaxed whitespace-normal wrap-break-word [overflow-wrap:anywhere]">
-              {renderHighlightedText(legacyLabel, highlightTerm)}
-            </p>
-          )}
+          {hasCompactSummary
+            ? renderHighlightedText(compactSummary, highlightTerm)
+            : "-"}
         </button>
+        {compactCopyAction ? (
+          <button
+            type="button"
+            data-testid="run-grid-row-copy"
+            aria-label={compactCopyAction.label}
+            title={compactCopyAction.label}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (compactCopyAction.kind) {
+                void onCopyPromptPart(
+                  compactCopyAction.value,
+                  compactCopyAction.kind,
+                );
+              } else {
+                void onCopyRowLabel(compactCopyAction.value);
+              }
+            }}
+            className="text-muted-foreground hover:bg-muted/60 hover:text-foreground inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          >
+            <HugeiconsIcon icon={Copy01Icon} className="size-3.5" />
+          </button>
+        ) : null}
+        {favoriteStar ? (
+          <FavoriteStarButton
+            state={favoriteStar}
+            className="h-6 w-6 min-h-6 min-w-6 shrink-0"
+          />
+        ) : null}
       </div>
     );
   }

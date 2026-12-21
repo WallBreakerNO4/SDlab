@@ -116,6 +116,40 @@ async function readGridRowHeight(page: Page) {
   return Number((await grid.getAttribute("data-row-height")) ?? "0");
 }
 
+async function readRowsPerVirtualRow(page: Page) {
+  return Number(
+    (await runGrid(page).getAttribute("data-rows-per-virtual-row")) ?? "1",
+  );
+}
+
+async function scrollToVirtualRowForYIndex(
+  page: Page,
+  yIndex: number,
+  offsetRatio = 0,
+) {
+  const rowHeight = await readGridRowHeight(page);
+  const rowsPerVirtualRow = await readRowsPerVirtualRow(page);
+  const virtualRow = Math.floor(yIndex / rowsPerVirtualRow);
+  await page.getByTestId("run-grid-scroll").evaluate(
+    (element, top) => {
+      element.scrollTop = top;
+    },
+    rowHeight * virtualRow + rowHeight * offsetRatio,
+  );
+}
+
+function galleryOrSingleCard(row: Locator) {
+  return row.locator(
+    '[data-testid="run-grid-gallery-card"], [data-testid="single-column-artist-card"]',
+  );
+}
+
+function lineNumberBadge(row: Locator) {
+  return row.locator(
+    '[data-testid="run-grid-gallery-line-number"], [data-testid="single-column-line-number"]',
+  );
+}
+
 async function waitForAnimationFrames(page: Page, frames = 3) {
   await page.evaluate(
     (frameCount) =>
@@ -171,13 +205,13 @@ async function expectLineNumbersFollowListOrder(
     }> = [];
     for (const row of rows) {
       const card = row.querySelector(
-        '[data-testid="single-column-artist-card"]',
+        '[data-testid="run-grid-gallery-card"], [data-testid="single-column-artist-card"]',
       );
       if (!card) continue;
       const rowIndex = Number(row.getAttribute("data-row-index"));
       const listPosition = orderedYIndexes.indexOf(rowIndex);
       const lineNumber = card.querySelector(
-        '[data-testid="single-column-line-number"]',
+        '[data-testid="run-grid-gallery-line-number"], [data-testid="single-column-line-number"]',
       );
       const text = lineNumber?.textContent?.trim() ?? null;
       const expected = listPosition >= 0 ? `#${listPosition + 1}` : null;
@@ -284,6 +318,8 @@ type CardImageState = {
 
 async function collectCardImageStates(page: Page): Promise<CardImageState[]> {
   return page.evaluate(() => {
+    const scroll = document.querySelector('[data-testid="run-grid-scroll"]');
+    const scrollRect = scroll?.getBoundingClientRect() ?? null;
     const rows = Array.from(
       document.querySelectorAll('[data-testid="run-grid-row"]'),
     );
@@ -296,9 +332,20 @@ async function collectCardImageStates(page: Page): Promise<CardImageState[]> {
     for (const row of rows) {
       const rowIndex = Number(row.getAttribute("data-row-index"));
       const cards = Array.from(
-        row.querySelectorAll('[data-testid="single-column-artist-card"]'),
+        row.querySelectorAll(
+          '[data-testid="run-grid-gallery-card"], [data-testid="single-column-artist-card"]',
+        ),
       );
       for (const card of cards) {
+        if (scrollRect) {
+          const cardRect = card.getBoundingClientRect();
+          if (
+            cardRect.bottom <= scrollRect.top + 1 ||
+            cardRect.top >= scrollRect.bottom - 1
+          ) {
+            continue;
+          }
+        }
         const image = card.querySelector('[data-testid="run-grid-image"]');
         const src = image?.getAttribute("src") ?? null;
         const match = src?.match(
@@ -395,7 +442,9 @@ async function getVisibleRowRange(page: Page) {
 async function assertCardsHaveNoHorizontalOverflow(page: Page) {
   const offenders = await page.evaluate(() => {
     const cards = Array.from(
-      document.querySelectorAll('[data-testid="single-column-artist-card"]'),
+      document.querySelectorAll(
+        '[data-testid="run-grid-gallery-card"], [data-testid="single-column-artist-card"]',
+      ),
     );
     const results: Array<{
       tag: string;
@@ -486,7 +535,7 @@ async function expectActiveHasFocusVisible(page: Page) {
 }
 
 test.describe("task 23: model detail single-column view", () => {
-  test("容器宽度响应：窄视口默认单列，宽视口默认矩阵，容器宽度变化不依赖 UA", async ({
+  test("容器宽度响应：窄视口默认双列画廊，宽视口默认矩阵，容器宽度变化不依赖 UA", async ({
     page,
   }) => {
     test.slow();
@@ -494,9 +543,9 @@ test.describe("task 23: model detail single-column view", () => {
     await installModelViewMock(page, DEFAULT_MOCK_OPTIONS);
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
-    await expect(page.getByTestId("single-column-artist-card").first()).toBeVisible();
+    await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
     await assertNoPageHorizontalOverflow(page);
 
     for (const viewport of [
@@ -522,11 +571,11 @@ test.describe("task 23: model detail single-column view", () => {
         main.style.width = "420px";
       }
     });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single", {
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery", {
       timeout: 5_000,
     });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
-    await expect(page.getByTestId("single-column-artist-card").first()).toBeVisible();
+    await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
     await assertNoPageHorizontalOverflow(page);
 
     const userAgentDuringNarrow = await page.evaluate(() => navigator.userAgent);
@@ -551,10 +600,10 @@ test.describe("task 23: model detail single-column view", () => {
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single", {
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery", {
       timeout: 5_000,
     });
-    await expect(page.getByTestId("single-column-artist-card").first()).toBeVisible();
+    await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix", {
@@ -575,26 +624,39 @@ test.describe("task 23: model detail single-column view", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
 
-    const narrowMatrixButton = page.getByTestId("run-grid-view-matrix");
-    const narrowSingleButton = page.getByTestId("run-grid-view-single");
-    await expect(narrowMatrixButton).toBeVisible();
-    await expect(narrowSingleButton).toBeVisible();
-    await expect(narrowSingleButton).toHaveAttribute("aria-pressed", "true");
-    await expect(narrowMatrixButton).toHaveAttribute("aria-pressed", "false");
+    const narrowViewToggle = page.getByTestId("run-grid-mobile-view-toggle");
+    await expect(narrowViewToggle).toBeVisible();
+    await expect(narrowViewToggle).toHaveAttribute(
+      "data-active-view-mode",
+      "gallery",
+    );
+    await expect(narrowViewToggle).toHaveAttribute(
+      "aria-label",
+      "切换到矩阵视图",
+    );
 
-    await narrowMatrixButton.click();
+    await narrowViewToggle.click();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
-    await expect(narrowMatrixButton).toHaveAttribute("aria-pressed", "true");
-    await expect(narrowSingleButton).toHaveAttribute("aria-pressed", "false");
+    await expect(narrowViewToggle).toHaveAttribute(
+      "data-active-view-mode",
+      "matrix",
+    );
+    await expect(narrowViewToggle).toHaveAttribute(
+      "aria-label",
+      "切换到画廊视图",
+    );
 
     const storedAfterNarrowChoice = await page.evaluate(
       (key) => window.localStorage.getItem(key),
       VIEW_PREF_STORAGE_KEY,
     );
     expect(storedAfterNarrowChoice).not.toBeNull();
+    expect(JSON.parse(storedAfterNarrowChoice!)).toMatchObject({
+      narrow: "matrix",
+    });
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "wide", {
@@ -658,24 +720,24 @@ test.describe("task 23: model detail single-column view", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installModelViewMock(page, DEFAULT_MOCK_OPTIONS);
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
-    await expect(page.getByTestId("single-column-artist-card").first()).toBeVisible();
+    await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
     const firstRow = page.locator(
       '[data-testid="run-grid-row"][data-row-index="0"]',
     );
     await expect(
-      firstRow.getByTestId("single-column-line-number"),
+      lineNumberBadge(firstRow).first(),
     ).toHaveText("#1");
     await expect(
-      page
-        .locator('[data-testid="run-grid-row"][data-row-index="1"]')
-        .getByTestId("single-column-line-number"),
+      lineNumberBadge(
+        page.locator('[data-testid="run-grid-row"][data-row-index="1"]'),
+      ).first(),
     ).toHaveText("#2");
 
     await expectLineNumbersFollowListOrder(page, DEFAULT_MOCK_Y_INDEXES);
 
-    const firstCard = firstRow.getByTestId("single-column-artist-card");
+    const firstCard = galleryOrSingleCard(firstRow).first();
     const firstImage = firstCard.getByTestId("run-grid-image");
     await expect(firstImage).toHaveAttribute(
       "src",
@@ -693,8 +755,9 @@ test.describe("task 23: model detail single-column view", () => {
     });
     const imageBox = await firstImage.boundingBox();
     expect(imageBox).not.toBeNull();
-    expect(imageBox!.width).toBeGreaterThanOrEqual(260);
-    expect(imageBox!.width).toBeGreaterThanOrEqual(cardContentWidth * 0.8);
+    // 390px 双列画廊单卡约 189px，图片贴合卡片宽度消除黑边。
+    expect(imageBox!.width).toBeGreaterThanOrEqual(170);
+    expect(imageBox!.width).toBeGreaterThanOrEqual(cardContentWidth * 0.9);
 
     await expect
       .poll(() => requestedRows.size, { timeout: 10_000 })
@@ -728,11 +791,11 @@ test.describe("task 23: model detail single-column view", () => {
     });
     expect(visibleRowIndex).not.toBeNull();
 
-    const targetCard = page
-      .locator(
+    const targetCard = galleryOrSingleCard(
+      page.locator(
         `[data-testid="run-grid-row"][data-row-index="${visibleRowIndex}"]`,
-      )
-      .getByTestId("single-column-artist-card");
+      ),
+    ).first();
     const targetImage = targetCard.getByTestId("run-grid-image");
     await expect(targetImage).toBeVisible({ timeout: 10_000 });
     await expect(targetImage).toHaveClass(/opacity-100/, { timeout: 10_000 });
@@ -753,7 +816,7 @@ test.describe("task 23: model detail single-column view", () => {
       rowCount: 60,
     });
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "0");
     await expectAllCardsOnScene(page, 0);
 
@@ -799,7 +862,7 @@ test.describe("task 23: model detail single-column view", () => {
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "2");
     await expectAllCardsOnScene(page, 2, 2);
 
-    const firstCard = page.getByTestId("single-column-artist-card").first();
+    const firstCard = page.getByTestId("run-grid-gallery-card").first();
     const cardSceneControls = await firstCard.evaluate((card, labels) => {
       const sceneTestIds = Array.from(
         card.querySelectorAll('[data-testid^="run-grid-scene"]'),
@@ -868,67 +931,131 @@ test.describe("task 23: model detail single-column view", () => {
 
       const stickyHeader = await page.evaluate(() => {
         const scroll = document.querySelector('[data-testid="run-grid-scroll"]');
-        const corner = document.querySelector('[data-testid="run-grid-corner"]');
-        if (!scroll || !corner) return null;
+        if (!scroll) return null;
         const scrollRect = scroll.getBoundingClientRect();
-        const cornerRect = corner.getBoundingClientRect();
-        const headerGrid = corner.parentElement;
-        const sceneHeaders = headerGrid
-          ? Array.from(headerGrid.children)
-              .filter((child) => child !== corner)
-              .map((child) => {
-                const rect = child.getBoundingClientRect();
-                return {
-                  top: rect.top,
-                  bottom: rect.bottom,
-                  left: rect.left,
-                  right: rect.right,
-                };
-              })
-          : [];
+        const corner = document.querySelector('[data-testid="run-grid-corner"]');
+        if (corner) {
+          const cornerRect = corner.getBoundingClientRect();
+          const headerGrid = corner.parentElement;
+          const sceneHeaders = headerGrid
+            ? Array.from(headerGrid.children)
+                .filter((child) => child !== corner)
+                .map((child) => {
+                  const rect = child.getBoundingClientRect();
+                  return {
+                    top: rect.top,
+                    bottom: rect.bottom,
+                    left: rect.left,
+                    right: rect.right,
+                  };
+                })
+            : [];
+          return {
+            mode: "desktop" as const,
+            scroll: {
+              top: scrollRect.top,
+              bottom: scrollRect.bottom,
+              left: scrollRect.left,
+              right: scrollRect.right,
+            },
+            corner: {
+              top: cornerRect.top,
+              bottom: cornerRect.bottom,
+              left: cornerRect.left,
+              right: cornerRect.right,
+            },
+            sceneHeaders,
+          };
+        }
+        const compactHeader = document.querySelector(
+          '[data-testid="run-grid-compact-scene-header"]',
+        );
+        const headerRect = compactHeader?.getBoundingClientRect() ?? null;
+        const rowHeaders = Array.from(
+          document.querySelectorAll(
+            '[data-testid="run-grid-row"] [data-testid="run-grid-y-label"]',
+          ),
+        ).map((label) => {
+          const rect = label.getBoundingClientRect();
+          return {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+          };
+        });
         return {
+          mode: "compact" as const,
           scroll: {
             top: scrollRect.top,
             bottom: scrollRect.bottom,
             left: scrollRect.left,
             right: scrollRect.right,
           },
-          corner: {
-            top: cornerRect.top,
-            bottom: cornerRect.bottom,
-            left: cornerRect.left,
-            right: cornerRect.right,
-          },
-          sceneHeaders,
+          header: headerRect
+            ? {
+                top: headerRect.top,
+                bottom: headerRect.bottom,
+                left: headerRect.left,
+                right: headerRect.right,
+              }
+            : null,
+          rowHeaders,
         };
       });
       expect(stickyHeader, "缺少 sticky 表头").not.toBeNull();
-      expect(
-        Math.abs(stickyHeader!.corner.top - stickyHeader!.scroll.top),
-        `固定表头角格未贴住滚动容器顶部: ${JSON.stringify(stickyHeader)}`,
-      ).toBeLessThanOrEqual(2);
-      expect(
-        Math.abs(stickyHeader!.corner.left - stickyHeader!.scroll.left),
-        `固定表头角格未贴住滚动容器左侧: ${JSON.stringify(stickyHeader)}`,
-      ).toBeLessThanOrEqual(2);
-      expect(stickyHeader!.corner.bottom).toBeGreaterThan(
-        stickyHeader!.scroll.top,
-      );
-      expect(stickyHeader!.sceneHeaders.length).toBeGreaterThan(0);
-      for (const header of stickyHeader!.sceneHeaders) {
+      if (stickyHeader!.mode === "desktop") {
         expect(
-          Math.abs(header.top - stickyHeader!.scroll.top),
-          `场景列头未停留在滚动容器顶部: ${JSON.stringify(stickyHeader)}`,
+          Math.abs(stickyHeader!.corner.top - stickyHeader!.scroll.top),
+          `固定表头角格未贴住滚动容器顶部: ${JSON.stringify(stickyHeader)}`,
         ).toBeLessThanOrEqual(2);
-        expect(header.bottom).toBeGreaterThan(stickyHeader!.scroll.top);
-        expect(header.top).toBeLessThan(stickyHeader!.scroll.bottom);
+        expect(
+          Math.abs(stickyHeader!.corner.left - stickyHeader!.scroll.left),
+          `固定表头角格未贴住滚动容器左侧: ${JSON.stringify(stickyHeader)}`,
+        ).toBeLessThanOrEqual(2);
+        expect(stickyHeader!.corner.bottom).toBeGreaterThan(
+          stickyHeader!.scroll.top,
+        );
+        expect(stickyHeader!.sceneHeaders.length).toBeGreaterThan(0);
+        for (const header of stickyHeader!.sceneHeaders) {
+          expect(
+            Math.abs(header.top - stickyHeader!.scroll.top),
+            `场景列头未停留在滚动容器顶部: ${JSON.stringify(stickyHeader)}`,
+          ).toBeLessThanOrEqual(2);
+          expect(header.bottom).toBeGreaterThan(stickyHeader!.scroll.top);
+          expect(header.top).toBeLessThan(stickyHeader!.scroll.bottom);
+        }
+        const visibleSceneHeaders = stickyHeader!.sceneHeaders.filter(
+          (header) =>
+            header.right > stickyHeader!.scroll.left + 1 &&
+            header.left < stickyHeader!.scroll.right - 1,
+        );
+        expect(visibleSceneHeaders.length).toBeGreaterThan(0);
+      } else {
+        expect(stickyHeader!.header, "缺少紧凑矩阵场景列头").not.toBeNull();
+        expect(
+          Math.abs(stickyHeader!.header!.top - stickyHeader!.scroll.top),
+          `紧凑矩阵场景列头未贴顶: ${JSON.stringify(stickyHeader)}`,
+        ).toBeLessThanOrEqual(2);
+        expect(stickyHeader!.header!.bottom).toBeGreaterThan(
+          stickyHeader!.scroll.top,
+        );
+        expect(stickyHeader!.header!.bottom - stickyHeader!.header!.top).toBeLessThanOrEqual(
+          28,
+        );
+        const visibleRowHeaders = stickyHeader!.rowHeaders.filter(
+          (label) =>
+            label.bottom > stickyHeader!.scroll.top &&
+            label.top < stickyHeader!.scroll.bottom,
+        );
+        expect(visibleRowHeaders.length).toBeGreaterThan(0);
+        for (const label of visibleRowHeaders) {
+          expect(
+            Math.abs(label.left - stickyHeader!.scroll.left),
+            `紧凑矩阵行头未 sticky-left: ${JSON.stringify(stickyHeader)}`,
+          ).toBeLessThanOrEqual(2);
+        }
       }
-      const visibleSceneHeaders = stickyHeader!.sceneHeaders.filter(
-        (header) =>
-          header.right > stickyHeader!.scroll.left + 1 &&
-          header.left < stickyHeader!.scroll.right - 1,
-      );
-      expect(visibleSceneHeaders.length).toBeGreaterThan(0);
       await assertNoPageHorizontalOverflow(page);
     };
 
@@ -940,8 +1067,8 @@ test.describe("task 23: model detail single-column view", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
-    await page.getByTestId("run-grid-view-matrix").click();
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+    await page.getByTestId("run-grid-mobile-view-toggle").click();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
     await assertBidirectionalScroll();
@@ -967,10 +1094,10 @@ test.describe("task 23: model detail single-column view", () => {
       });
 
       const viewports = [
-        { width: 320, height: 568, mode: "single", bucket: "narrow" },
-        { width: 360, height: 800, mode: "single", bucket: "narrow" },
-        { width: 390, height: 844, mode: "single", bucket: "narrow" },
-        { width: 430, height: 932, mode: "single", bucket: "narrow" },
+        { width: 320, height: 568, mode: "gallery", bucket: "narrow" },
+        { width: 360, height: 800, mode: "gallery", bucket: "narrow" },
+        { width: 390, height: 844, mode: "gallery", bucket: "narrow" },
+        { width: 430, height: 932, mode: "gallery", bucket: "narrow" },
         { width: 844, height: 390, mode: "matrix", bucket: "wide" },
         { width: 768, height: 1024, mode: "matrix", bucket: "wide" },
         { width: 1024, height: 768, mode: "matrix", bucket: "wide" },
@@ -1004,9 +1131,9 @@ test.describe("task 23: model detail single-column view", () => {
         );
         await assertNoPageHorizontalOverflow(page);
 
-        if (viewport.mode === "single") {
+        if (viewport.bucket === "narrow") {
           await expect(
-            page.getByTestId("single-column-artist-card").first(),
+            page.getByTestId("run-grid-gallery-card").first(),
           ).toBeVisible();
           await assertLocaleSceneOptions();
 
@@ -1019,17 +1146,18 @@ test.describe("task 23: model detail single-column view", () => {
           );
           await assertNoPageHorizontalOverflow(page);
 
-          await page.getByTestId("run-grid-view-matrix").click();
+          const viewToggle = page.getByTestId("run-grid-mobile-view-toggle");
+          await viewToggle.click();
           await expect(runGrid(page)).toHaveAttribute(
             "data-view-mode",
             "matrix",
           );
           await assertNoPageHorizontalOverflow(page);
 
-          await page.getByTestId("run-grid-view-single").click();
+          await viewToggle.click();
           await expect(runGrid(page)).toHaveAttribute(
             "data-view-mode",
-            "single",
+            "gallery",
           );
           await assertNoPageHorizontalOverflow(page);
         } else {
@@ -1080,7 +1208,7 @@ test.describe("task 23: model detail single-column view", () => {
       yIndexes,
     });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-row-count", "4");
     await expect(page.getByTestId("run-grid-scene-option")).toHaveCount(1);
     await expect(page.getByTestId("run-grid-scene-prev")).toBeDisabled();
@@ -1095,7 +1223,7 @@ test.describe("task 23: model detail single-column view", () => {
       const row = page.locator(
         `[data-testid="run-grid-row"][data-row-index="${yIndex}"]`,
       );
-      await expect(row.getByTestId("single-column-line-number")).toHaveText(
+      await expect(lineNumberBadge(row).first()).toHaveText(
         `#${listIndex + 1}`,
       );
       await expect(row.getByTestId("run-grid-image")).toHaveAttribute(
@@ -1107,7 +1235,7 @@ test.describe("task 23: model detail single-column view", () => {
     await expectLineNumbersFollowListOrder(page, yIndexes);
   });
 
-  test("0 个场景列时单列与矩阵视图均安全不崩溃", async ({ page }) => {
+  test("0 个场景列时双列画廊与紧凑矩阵均安全不崩溃", async ({ page }) => {
     const runtimeErrors = trackRuntimeErrors(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await installModelViewMock(page, {
@@ -1117,15 +1245,15 @@ test.describe("task 23: model detail single-column view", () => {
     });
     await gotoModelDetail(page);
     await expect(runGrid(page)).toBeVisible();
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-row-count", "2");
-    await expect(page.getByTestId("single-column-artist-card")).toHaveCount(0);
+    await expect(page.getByTestId("run-grid-gallery-card")).toHaveCount(0);
     await expect(page.getByTestId("run-grid-single-empty").first()).toBeVisible();
     await expect(page.getByTestId("run-grid-scene-option")).toHaveCount(0);
 
-    await page.getByTestId("run-grid-view-matrix").click();
+    await page.getByTestId("run-grid-mobile-view-toggle").click();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
-    await expect(page.getByTestId("run-grid-corner")).toBeVisible();
+    await expect(page.getByTestId("run-grid-compact-scene-header")).toBeVisible();
     runtimeErrors.expectClean();
   });
 
@@ -1156,7 +1284,7 @@ test.describe("task 23: model detail single-column view", () => {
     );
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single", {
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery", {
       timeout: 5_000,
     });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
@@ -1202,7 +1330,7 @@ test.describe("task 23: model detail single-column view", () => {
     expect(beforeResizeRange!.scrollTop).toBeGreaterThan(0);
 
     await page.setViewportSize({ width: 320, height: 568 });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single", {
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery", {
       timeout: 5_000,
     });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
@@ -1253,7 +1381,7 @@ test.describe("task 23: model detail single-column view", () => {
     await waitForRowMounted(page, anchorYIndex);
 
     await page.setViewportSize({ width: 320, height: 568 });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single", {
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery", {
       timeout: 5_000,
     });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
@@ -1275,7 +1403,7 @@ test.describe("task 23: model detail single-column view", () => {
     // 窄桶内继续调整宽度：200ms debounce 后触发真实行高变化。
     await page.setViewportSize({ width: 430, height: 932 });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await page.waitForTimeout(500);
     const rowHeightAt430 = await readGridRowHeight(page);
     expect(rowHeightAt430).toBeGreaterThan(rowHeightAt320);
@@ -1311,10 +1439,8 @@ test.describe("task 23: model detail single-column view", () => {
         }
       }, storageKey);
 
-    const nextTarget = 45;
-    await scrollEl.evaluate((element, offset) => {
-      element.scrollTop = offset;
-    }, rowHeightAt430 * nextTarget + rowHeightAt430 / 2);
+    const nextTarget = 44;
+    await scrollToVirtualRowForYIndex(page, nextTarget, 0.5);
     await waitForRowMounted(page, nextTarget);
     await expect
       .poll(readAnchor, {
@@ -1325,7 +1451,7 @@ test.describe("task 23: model detail single-column view", () => {
     runtimeErrors.expectClean();
   });
 
-  test("窄宽两桶同为 single 时跨断点 1440x900 → 320x568 仍保持第 25 行锚点", async ({
+  test("宽屏单列与窄屏画廊跨断点 1440x900 → 320x568 仍保持第 25 行锚点", async ({
     page,
   }) => {
     const runtimeErrors = trackRuntimeErrors(page);
@@ -1335,14 +1461,8 @@ test.describe("task 23: model detail single-column view", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
-
-    // 显式把窄桶偏好写为 single，再在宽桶手动选择 single。
-    await page.getByTestId("run-grid-view-matrix").click();
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
-    await page.getByTestId("run-grid-view-single").click();
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "wide", {
@@ -1361,7 +1481,7 @@ test.describe("task 23: model detail single-column view", () => {
     await waitForRowMounted(page, anchorYIndex);
 
     await page.setViewportSize({ width: 320, height: 568 });
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single", {
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery", {
       timeout: 5_000,
     });
     await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow", {
@@ -1389,14 +1509,14 @@ test.describe("task 23: model detail single-column view", () => {
     runtimeErrors.expectClean();
   });
 
-  test("手动切换单列与矩阵后继续滚动仍会更新本地滚动锚点", async ({ page }) => {
+  test("窄屏画廊与紧凑矩阵手动切换后继续滚动仍会更新本地滚动锚点", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installModelViewMock(page, {
       ...DEFAULT_MOCK_OPTIONS,
       rowCount: 60,
     });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     const scrollEl = page.getByTestId("run-grid-scroll");
     const storageKey = `sd-style-lab:model-grid-anchor:${MOCK_MODEL_VIEW_RUN_DIR}`;
@@ -1412,19 +1532,18 @@ test.describe("task 23: model detail single-column view", () => {
         }
       }, storageKey);
 
-    const singleRowHeight = await readGridRowHeight(page);
+    const galleryRowHeight = await readGridRowHeight(page);
     const firstTarget = 12;
-    await scrollEl.evaluate((element, offset) => {
-      element.scrollTop = offset;
-    }, singleRowHeight * firstTarget + singleRowHeight / 2);
+    await scrollToVirtualRowForYIndex(page, firstTarget, 0.5);
     await waitForRowMounted(page, firstTarget);
     await expect.poll(readAnchor, { timeout: 10_000 }).toBe(firstTarget);
 
-    await page.getByTestId("run-grid-view-matrix").click();
+    const viewToggle = page.getByTestId("run-grid-mobile-view-toggle");
+    await viewToggle.click();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
     await expect
       .poll(() => readGridRowHeight(page), { timeout: 10_000 })
-      .not.toBe(singleRowHeight);
+      .not.toBe(galleryRowHeight);
     await waitForVisibleRowIncluding(page, firstTarget);
 
     const matrixRowHeight = await readGridRowHeight(page);
@@ -1440,23 +1559,22 @@ test.describe("task 23: model detail single-column view", () => {
       })
       .toBe(secondTarget);
 
-    await page.getByTestId("run-grid-view-single").click();
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await viewToggle.click();
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect
       .poll(() => readGridRowHeight(page), { timeout: 10_000 })
       .not.toBe(matrixRowHeight);
     await waitForVisibleRowIncluding(page, secondTarget);
 
-    const restoredSingleRowHeight = await readGridRowHeight(page);
-    const thirdTarget = 45;
-    await scrollEl.evaluate((element, offset) => {
-      element.scrollTop = offset;
-    }, restoredSingleRowHeight * thirdTarget + restoredSingleRowHeight / 2);
+    const restoredGalleryRowHeight = await readGridRowHeight(page);
+    expect(restoredGalleryRowHeight).toBe(galleryRowHeight);
+    const thirdTarget = 44;
+    await scrollToVirtualRowForYIndex(page, thirdTarget, 0.5);
     await waitForRowMounted(page, thirdTarget);
     await expect
       .poll(readAnchor, {
         timeout: 10_000,
-        message: "切回单列后继续滚动应把锚点更新为新行",
+        message: "切回画廊后继续滚动应把锚点更新为新行",
       })
       .toBe(thirdTarget);
   });
@@ -1548,7 +1666,7 @@ test.describe("task 23: model detail single-column view", () => {
       rowCount: 60,
     });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     const grid = runGrid(page);
     const scrollEl = page.getByTestId("run-grid-scroll");
@@ -1559,7 +1677,7 @@ test.describe("task 23: model detail single-column view", () => {
       (element) => element.clientWidth,
     );
 
-    await page.getByTestId("run-grid-narrow-tools").click();
+    await page.getByTestId("run-grid-mobile-tools").click();
     const searchInput = page.getByPlaceholder(
       "搜索 Artist 或 Common Prompt...",
     );
@@ -1593,9 +1711,9 @@ test.describe("task 23: model detail single-column view", () => {
 
     await page.getByRole("button", { name: "收起工具面板" }).click();
     await expect(searchInput).toBeHidden();
-    await expect(page.getByTestId("run-grid-narrow-tools")).toBeVisible();
+    await expect(page.getByTestId("run-grid-mobile-tools")).toBeVisible();
 
-    await page.getByTestId("run-grid-narrow-tools").click();
+    await page.getByTestId("run-grid-mobile-tools").click();
     await expect(searchInput).toBeVisible();
     await page.getByPlaceholder("行号").fill("5");
     await page.getByRole("button", { name: "跳转", exact: true }).click();
@@ -1605,7 +1723,7 @@ test.describe("task 23: model detail single-column view", () => {
       .toBe("#5");
     await waitForVisibleRowIncluding(page, 4);
 
-    await page.getByTestId("run-grid-narrow-tools").click();
+    await page.getByTestId("run-grid-mobile-tools").click();
     await expect(searchInput).toBeVisible();
 
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1662,7 +1780,7 @@ test.describe("task 23: model detail single-column view", () => {
       cellCategory: "nsfw",
     });
     await gotoModelDetail(page);
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     const lockButton = page
       .getByRole("button", { name: "需要登录才能查看" })
@@ -1685,24 +1803,33 @@ test.describe("task 23: model detail single-column view", () => {
 test.describe("task 23: touch targets", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("触摸模拟下核心切换控件热区 >= 44px 且可用 tap 操作", async ({ page }) => {
+  test("触摸模拟下底部栏热区 >= 44px、场景条 >= 32px 且可用 tap 操作", async ({ page }) => {
     await installModelViewMock(page, DEFAULT_MOCK_OPTIONS);
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
-    await expectMinTouchTarget(
-      page.getByTestId("run-grid-view-single"),
-      "单列按钮",
-    );
-    await expectMinTouchTarget(
-      page.getByTestId("run-grid-view-matrix"),
-      "矩阵按钮",
-    );
-    await expectMinTouchTarget(
+    for (const testId of [
+      "run-grid-mobile-view-toggle",
+      "run-grid-mobile-search-trigger",
+      "run-grid-mobile-favorites-trigger",
+      "run-grid-mobile-tools",
+    ]) {
+      await expectMinTouchTarget(page.getByTestId(testId), testId);
+    }
+
+    const expectCompactMinHeight = async (locator: Locator, label: string) => {
+      await expect(locator, `${label} 不可见`).toBeVisible();
+      const box = await locator.boundingBox();
+      expect(box, `${label} 缺少 boundingBox`).not.toBeNull();
+      expect(box!.height, `${label} 高度不足 32px`).toBeGreaterThanOrEqual(31.5);
+      expect(box!.width, `${label} 宽度不足 32px`).toBeGreaterThanOrEqual(31.5);
+    };
+
+    await expectCompactMinHeight(
       page.getByTestId("run-grid-scene-prev"),
       "上一场景按钮",
     );
-    await expectMinTouchTarget(
+    await expectCompactMinHeight(
       page.getByTestId("run-grid-scene-next"),
       "下一场景按钮",
     );
@@ -1710,10 +1837,7 @@ test.describe("task 23: touch targets", () => {
     const sceneOptions = page.getByTestId("run-grid-scene-option");
     await expect(sceneOptions).toHaveCount(FOUR_SCENES.length);
     for (let index = 0; index < FOUR_SCENES.length; index += 1) {
-      await expectMinTouchTarget(
-        sceneOptions.nth(index),
-        `场景选项 ${index}`,
-      );
+      await expectCompactMinHeight(sceneOptions.nth(index), `场景选项 ${index}`);
     }
 
     await page.getByTestId("run-grid-scene-next").tap();
@@ -1726,11 +1850,14 @@ test.describe("task 23: touch targets", () => {
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "2");
     await expectAllCardsOnScene(page, 2);
 
-    await page.getByTestId("run-grid-view-matrix").tap();
+    await page.getByTestId("run-grid-mobile-view-toggle").tap();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+    await expect(
+      page.getByTestId("run-grid-compact-matrix-hint"),
+    ).toBeVisible();
 
-    await page.getByTestId("run-grid-view-single").tap();
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await page.getByTestId("run-grid-mobile-view-toggle").tap();
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
   });
 });
 
@@ -1739,7 +1866,7 @@ test.describe("task 23: keyboard and zoom", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installModelViewMock(page, DEFAULT_MOCK_OPTIONS);
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     await focusByTab(page, '[data-testid="run-grid-scene-next"]');
     await expectActiveHasFocusVisible(page);
@@ -1753,32 +1880,31 @@ test.describe("task 23: keyboard and zoom", () => {
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "2");
     await expectAllCardsOnScene(page, 2);
 
-    await focusByTab(page, '[data-testid="run-grid-view-matrix"]');
+    await focusByTab(page, '[data-testid="run-grid-mobile-view-toggle"]');
     await expectActiveHasFocusVisible(page);
     await page.keyboard.press("Space");
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
 
-    await focusByTab(page, '[data-testid="run-grid-view-single"]');
+    await focusByTab(page, '[data-testid="run-grid-mobile-view-toggle"]');
     await expectActiveHasFocusVisible(page);
     await page.keyboard.press("Enter");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
   });
 
-  test("约 150% 文本缩放下核心控件与单列卡片图片仍可见可用且无整页横向溢出", async ({
+  test("约 150% 文本缩放下核心控件与双列画廊图片仍可见可用且无整页横向溢出", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installModelViewMock(page, DEFAULT_MOCK_OPTIONS);
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     await page.evaluate(() => {
       document.documentElement.style.fontSize = "24px";
     });
 
     for (const testId of [
-      "run-grid-view-single",
-      "run-grid-view-matrix",
+      "run-grid-mobile-view-toggle",
       "run-grid-scene-prev",
       "run-grid-scene-next",
     ]) {
@@ -1802,7 +1928,7 @@ test.describe("task 23: keyboard and zoom", () => {
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "1");
     await assertNoPageHorizontalOverflow(page);
 
-    await page.getByTestId("run-grid-view-matrix").click();
+    await page.getByTestId("run-grid-mobile-view-toggle").click();
     await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
     await assertNoPageHorizontalOverflow(page);
   });

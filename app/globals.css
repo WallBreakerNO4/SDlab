@@ -246,6 +246,14 @@
   }
 }
 
+/* ── Mobile Footer Visibility ── */
+
+@media (max-width: 767px) {
+  body:has([data-hide-mobile-footer="true"]) [data-site-footer="true"] {
+    display: none;
+  }
+}
+
 /* ── Reduced Motion ── */
 
 @media (prefers-reduced-motion: reduce) {

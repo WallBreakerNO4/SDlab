@@ -32,10 +32,10 @@ const MOBILE_VIEWPORT = { width: 390, height: 844 };
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 };
 
 const EIGHT_VIEWPORTS = [
-  { name: "320x568", width: 320, height: 568, mode: "single" },
-  { name: "360x800", width: 360, height: 800, mode: "single" },
-  { name: "390x844", width: 390, height: 844, mode: "single" },
-  { name: "430x932", width: 430, height: 932, mode: "single" },
+  { name: "320x568", width: 320, height: 568, mode: "gallery" },
+  { name: "360x800", width: 360, height: 800, mode: "gallery" },
+  { name: "390x844", width: 390, height: 844, mode: "gallery" },
+  { name: "430x932", width: 430, height: 932, mode: "gallery" },
   { name: "844x390", width: 844, height: 390, mode: "matrix" },
   { name: "768x1024", width: 768, height: 1024, mode: "matrix" },
   { name: "1024x768", width: 1024, height: 768, mode: "matrix" },
@@ -435,6 +435,22 @@ async function readRowHeight(page: Page) {
     )
     .toBeGreaterThan(0);
   return Number((await runGrid(page).getAttribute("data-row-height")) ?? "0");
+}
+
+async function readRowsPerVirtualRow(page: Page) {
+  return Number(
+    (await runGrid(page).getAttribute("data-rows-per-virtual-row")) ?? "1",
+  );
+}
+
+async function scrollToVirtualRow(page: Page, virtualRow: number) {
+  const rowHeight = await readRowHeight(page);
+  await scrollEl(page).evaluate(
+    (element, offset) => {
+      element.scrollTop = offset;
+    },
+    rowHeight * virtualRow,
+  );
 }
 
 async function readGridScroll(page: Page) {
@@ -876,7 +892,7 @@ test.describe("task 28: AC1/AC2 大型评测按需加载与有限预取", () => 
 
       await gotoModelDetail(page, "zh");
       await expect(runGrid(page)).toHaveAttribute("data-row-count", "2500");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
       await expect(runGrid(page)).toHaveAttribute(
         "data-width-bucket",
         "narrow",
@@ -897,7 +913,7 @@ test.describe("task 28: AC1/AC2 大型评测按需加载与有限预取", () => 
       expect(
         initialRequestedRows.size,
         `初始 row manifest 请求应严格有界，实际 ${JSON.stringify([...initialRequestedRows])}`,
-      ).toBeLessThanOrEqual(7);
+      ).toBeLessThanOrEqual(12);
       for (const yIndex of initialRequestedRows) {
         expect(
           yIndex,
@@ -928,10 +944,8 @@ test.describe("task 28: AC1/AC2 大型评测按需加载与有限预取", () => 
         "虚拟化 DOM 行数应有界",
       ).toBeLessThanOrEqual(30);
 
-      const rowHeight = await readRowHeight(page);
-      await scrollEl(page).evaluate((element, offset) => {
-        element.scrollTop = offset;
-      }, rowHeight * 40);
+      const rowsPerVirtualRow = await readRowsPerVirtualRow(page);
+      await scrollToVirtualRow(page, Math.floor(40 / rowsPerVirtualRow));
 
       await expect
         .poll(
@@ -1136,7 +1150,7 @@ test.describe("task 28: AC1/AC2 长距离滚动实例 LRU 淘汰与自然 DOM/Ta
 
     await gotoModelDetail(page, "zh");
     await expect(runGrid(page)).toHaveAttribute("data-row-count", "2500");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await waitForRowImageLoaded(page, 0, 0);
     await page.waitForLoadState("networkidle");
     await waitForAnimationFrames(page, 2);
@@ -1148,13 +1162,14 @@ test.describe("task 28: AC1/AC2 长距离滚动实例 LRU 淘汰与自然 DOM/Ta
     const earlyAttemptsBefore =
       countAttemptsByRow(rowRequests).get(earlyRow) ?? 0;
 
+    const rowsPerVirtualRow = await readRowsPerVirtualRow(page);
     const stepRows = 4;
     const totalSteps = 48; // 累计覆盖 192 行 > INSTANCE_ROW_CACHE_MAX_ENTRIES (160)
     for (let step = 1; step <= totalSteps; step += 1) {
       const targetRow = step * stepRows;
       await scrollEl(page).evaluate((element, offset) => {
         element.scrollTop = offset;
-      }, rowHeight * targetRow);
+      }, rowHeight * Math.floor(targetRow / rowsPerVirtualRow));
       const nearStart = Math.max(0, targetRow - 1);
       const nearEnd = Math.min(2499, targetRow + 3);
       await expect
@@ -1318,13 +1333,14 @@ test.describe("task 28: AC3 慢响应稳定占位与零布局跳动", () => {
     });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     const sceneEpoch = await readSceneEpoch(page);
     const rowHeight = await readRowHeight(page);
+    const rowsPerVirtualRow = await readRowsPerVirtualRow(page);
 
     await scrollEl(page).evaluate((element, offset) => {
       element.scrollTop = offset;
-    }, rowHeight * targetYIndex + 8);
+    }, rowHeight * Math.floor(targetYIndex / rowsPerVirtualRow) + 8);
     await waitForVisibleRowIncluding(page, targetYIndex);
     await waitForRowMounted(page, targetYIndex);
     await expect
@@ -1337,7 +1353,7 @@ test.describe("task 28: AC3 慢响应稳定占位与零布局跳动", () => {
 
     const targetRow = rowLocator(page, targetYIndex);
     const targetCard = targetRow
-      .getByTestId("single-column-artist-card")
+      .getByTestId("run-grid-gallery-card")
       .first();
     await expect(targetRow).toBeVisible();
     await expect(
@@ -1491,7 +1507,7 @@ test.describe("task 28: AC4 快速切换场景错序响应与版本一致性", (
     });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "0");
     const epochBefore = await readSceneEpoch(page);
 
@@ -1598,7 +1614,7 @@ test.describe("task 28: AC4 快速切换场景错序响应与版本一致性", (
     });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     await expect
       .poll(
@@ -1730,7 +1746,7 @@ test.describe("task 28: AC4 私有图片 Promise 门控错序保护", () => {
       await installPrivateSceneSwitchMock(page, { gateC: false });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await ensureTask28MockAuthUser(page);
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "0");
     await expect
@@ -1809,7 +1825,7 @@ test.describe("task 28: AC4 私有图片 Promise 门控错序保护", () => {
       await installPrivateSceneSwitchMock(page, { gateC: true });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await ensureTask28MockAuthUser(page);
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "0");
     await expect
@@ -1950,7 +1966,7 @@ test.describe("task 28: AC5 私有图片 HTTP 200 坏字节原地重试绕过 Ca
     await installTask28MockAuthCookie(page);
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await ensureTask28MockAuthUser(page);
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "0");
     await expect
@@ -2270,7 +2286,7 @@ test.describe("task 28: AC5 行与单张图片失败原地重试", () => {
       });
 
       await gotoModelDetail(page, "zh", "?scene=0#5");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
       await waitForVisibleRowIncluding(page, targetYIndex);
       await waitForRowMounted(page, targetYIndex);
 
@@ -2522,7 +2538,7 @@ test.describe("task 28: AC6 数千行深处定位与共享全屏查看器", () =
     await gotoModelDetail(page, "zh", "?scene=1#1800");
     await expect(runGrid(page)).toHaveAttribute("data-row-count", "2500");
     await expect(runGrid(page)).toHaveAttribute("data-active-x-index", "1");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
     await expectObservabilityAttrs(page);
 
     await waitForVisibleRowIncluding(page, targetYIndex);
@@ -2661,9 +2677,9 @@ test.describe("task 28: AC6 数千行深处定位与共享全屏查看器", () =
     });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
-    await page.getByTestId("run-grid-narrow-tools").tap();
+    await page.getByTestId("run-grid-mobile-tools").tap();
     await expect(page.getByTestId("mobile-tools-drawer")).toBeVisible();
     await page.getByPlaceholder("行号").fill("1800");
     await page.getByRole("button", { name: "跳转", exact: true }).tap();
@@ -2679,14 +2695,14 @@ test.describe("task 28: AC6 数千行深处定位与共享全屏查看器", () =
     await waitForAnimationFrames(page, 3);
 
     await expect(
-      rowLocator(page, targetYIndex).getByTestId("single-column-line-number"),
+      rowLocator(page, targetYIndex).getByTestId("run-grid-gallery-line-number"),
     ).toHaveText("#1800");
     const requestedRows = distinctRowIndexes(rowRequests);
     expect(requestedRows.has(targetYIndex)).toBe(true);
     expect(
       requestedRows.size,
       `抽屉跳行整场请求行数应远小于 2500，实际 ${requestedRows.size}`,
-    ).toBeLessThanOrEqual(16);
+    ).toBeLessThanOrEqual(20);
   });
 });
 
@@ -2782,7 +2798,7 @@ test.describe("task 28: AC7 触摸模拟原地重试", () => {
     });
 
     await gotoModelDetail(page, "zh");
-    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
     const row0 = rowLocator(page, 0);
     const rowError = row0.getByTestId("run-grid-row-error").first();

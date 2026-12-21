@@ -44,6 +44,7 @@ import {
 import {
   ComparisonSyncControls,
   getMobileBrowseModeLabel,
+  getMobileBrowseModeShortLabel,
 } from "./comparison-sync-controls";
 import {
   FAVORITES_MOBILE_MODE_ITEMS,
@@ -57,7 +58,7 @@ import {
 } from "./mobile-browse-types";
 
 export const MOBILE_MATRIX_ROW_HEIGHT = 280;
-export const MOBILE_MATRIX_HEADER_HEIGHT = 60;
+export const MOBILE_MATRIX_HEADER_HEIGHT = 48;
 export const MOBILE_MATRIX_MODEL_COLUMN_WIDTH = 176;
 export const MOBILE_MATRIX_NARROW_PROMPT_WIDTH = 124;
 export const MOBILE_MATRIX_WIDE_PROMPT_WIDTH = 164;
@@ -170,56 +171,65 @@ export function MobileComparisonMatrix({
   const hasVisibleModels = visibleModels.length > 0;
 
   return (
-    <div className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden overflow-y-hidden [@media(max-height:500px)]:overflow-y-auto">
+    <div
+      data-hide-mobile-footer="true"
+      className="flex h-full min-h-0 w-full max-w-full flex-1 flex-col overflow-x-hidden overflow-y-hidden [@media(max-height:500px)]:overflow-y-auto"
+    >
       <header
         data-testid="favorites-mobile-header"
-        className="min-w-0 max-w-full shrink-0 border-b border-border/40 px-3 py-3"
+        className="min-w-0 max-w-full shrink-0 border-b border-border/40 px-2 py-0.5"
       >
-        <div className="flex min-w-0 max-w-full flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-          <h1 className="min-w-0 break-words text-base font-semibold tracking-tight">
-            {t("comparisonTitle")}
-          </h1>
-          <p
-            data-testid="favorites-mobile-summary"
-            className="min-w-0 break-words text-[11px] leading-relaxed text-muted-foreground"
+        <div className="flex min-h-9 min-w-0 max-w-full items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+            <h1 className="shrink-0 truncate text-sm font-semibold tracking-tight">
+              {t("comparisonTitle")}
+            </h1>
+            <p
+              data-testid="favorites-mobile-summary"
+              className="min-w-0 truncate text-[10px] leading-none text-muted-foreground"
+            >
+              {t("mobileStatsSummary", {
+                favoritesCount: favorites.length,
+                modelsCount: completeModels.length,
+              })}
+            </p>
+          </div>
+          <div
+            data-testid="favorites-mobile-mode-bar"
+            role="group"
+            aria-label={t("mobileBrowseModeLabel")}
+            className="flex shrink-0 items-center gap-1"
           >
-            {t("mobileStatsSummary", {
-              favoritesCount: favorites.length,
-              modelsCount: completeModels.length,
+            {FAVORITES_MOBILE_MODE_ITEMS.map((item) => {
+              const isActive = browseMode === item.mode;
+              return (
+                <Button
+                  key={item.mode}
+                  type="button"
+                  size="sm"
+                  variant={isActive ? "default" : "outline"}
+                  className="h-9 min-h-9 shrink-0 px-2 text-[11px] focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-label={getMobileBrowseModeLabel(t, item.mode)}
+                  aria-pressed={isActive}
+                  disabled={!item.available}
+                  onClick={() => onBrowseModeChange(item.mode)}
+                >
+                  {getMobileBrowseModeShortLabel(t, item.mode)}
+                </Button>
+              );
             })}
-          </p>
+          </div>
         </div>
-        <div
-          data-testid="favorites-mobile-mode-bar"
-          role="group"
-          aria-label={t("mobileBrowseModeLabel")}
-          className="mt-2 flex min-w-0 max-w-full flex-wrap items-center gap-2"
-        >
-          {FAVORITES_MOBILE_MODE_ITEMS.map((item) => {
-            const isActive = browseMode === item.mode;
-            return (
-              <Button
-                key={item.mode}
-                type="button"
-                size="sm"
-                variant={isActive ? "default" : "outline"}
-                className="min-h-11 shrink-0 focus-visible:ring-2 focus-visible:ring-ring"
-                aria-pressed={isActive}
-                disabled={!item.available}
-                onClick={() => onBrowseModeChange(item.mode)}
-              >
-                {getMobileBrowseModeLabel(t, item.mode)}
-              </Button>
-            );
-          })}
-        </div>
-        {hasInProgress ? <ComparisonInProgressNote /> : null}
-        <div className="mt-2.5 flex min-w-0 max-w-full flex-wrap items-center gap-2">
+        {hasInProgress ? (
+          <ComparisonInProgressNote className="mt-0.5 truncate text-[10px] leading-none" />
+        ) : null}
+        <div className="mt-1 flex min-h-9 min-w-0 max-w-full flex-nowrap items-center gap-1">
           <ComparisonSyncControls
             syncMode={syncMode}
             syncModeHydrated={syncModeHydrated}
             onSyncModeChange={onSyncModeChange}
             touchFriendly
+            compact
           />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -228,7 +238,7 @@ export function MobileComparisonMatrix({
                 variant="outline"
                 size="sm"
                 data-testid="favorites-mobile-matrix-model-menu-trigger"
-                className="min-h-11 max-w-full gap-2 focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-9 min-h-9 min-w-0 flex-1 justify-start gap-1 px-1.5 text-[11px] focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <SlidersHorizontal
                   className="size-3.5 shrink-0"
@@ -280,7 +290,7 @@ export function MobileComparisonMatrix({
               type="button"
               variant="outline"
               size="sm"
-              className="min-h-11 focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-9 min-h-9 shrink-0 px-2 text-[11px] whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring"
               onClick={onLoadMore}
               disabled={loadingMore}
             >
@@ -288,9 +298,6 @@ export function MobileComparisonMatrix({
             </Button>
           ) : null}
         </div>
-        <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-          {t("mobileMatrixScrollHint")}
-        </p>
       </header>
       <div
         ref={scrollContainerRef}
@@ -313,7 +320,7 @@ export function MobileComparisonMatrix({
             }}
           >
             <div
-              className="sticky top-0 left-0 z-30 flex items-end border-r border-b border-border/40 bg-background/85 px-3 py-2 text-[11px] font-semibold tracking-widest text-muted-foreground uppercase backdrop-blur-md"
+              className="sticky top-0 left-0 z-30 flex items-end border-r border-b border-border/40 bg-background/85 px-2 py-1.5 text-[10px] font-semibold tracking-widest text-muted-foreground uppercase backdrop-blur-md"
               style={{ height: MOBILE_MATRIX_HEADER_HEIGHT }}
             >
               {t("favoriteLabel")}
@@ -327,7 +334,7 @@ export function MobileComparisonMatrix({
                 key={model.run_dir}
                 data-testid="comparison-matrix-model-header"
                 data-run-dir={model.run_dir}
-                className="sticky top-0 z-20 flex min-w-0 flex-col justify-end border-b border-border/40 bg-background/85 px-2 py-2 backdrop-blur-md"
+                className="sticky top-0 z-20 flex min-w-0 flex-col justify-end border-b border-border/40 bg-background/85 px-2 py-1.5 backdrop-blur-md"
                 style={{ height: MOBILE_MATRIX_HEADER_HEIGHT }}
               >
                 <Link
@@ -370,7 +377,7 @@ export function MobileComparisonMatrix({
                   <div
                     data-favorite-entry={favorite.style_key}
                     data-testid="favorites-matrix-row-header"
-                    className="sticky left-0 z-10 flex min-w-0 flex-col border-r border-b border-border/40 bg-background p-2.5"
+                    className="sticky left-0 z-10 flex min-w-0 flex-col border-r border-b border-border/40 bg-background p-2"
                     style={{ height: MOBILE_MATRIX_ROW_HEIGHT }}
                   >
                     <Link
@@ -466,7 +473,7 @@ export function MobileComparisonMatrix({
                     return (
                       <div
                         key={cellKey}
-                        className="min-w-0 border-b border-border/40 p-1.5"
+                        className="min-w-0 border-b border-border/40 p-1"
                         style={{ height: MOBILE_MATRIX_ROW_HEIGHT }}
                       >
                         <div

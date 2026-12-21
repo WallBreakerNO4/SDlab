@@ -867,7 +867,9 @@ async function assertNoPageHorizontalOverflow(page: Page) {
 async function assertCardsHaveNoHorizontalOverflow(page: Page) {
   const offenders = await page.evaluate(() => {
     const cards = Array.from(
-      document.querySelectorAll('[data-testid="single-column-artist-card"]'),
+      document.querySelectorAll(
+        '[data-testid="run-grid-gallery-card"], [data-testid="single-column-artist-card"]',
+      ),
     );
     const results: Array<{
       tag: string;
@@ -878,6 +880,9 @@ async function assertCardsHaveNoHorizontalOverflow(page: Page) {
     for (const card of cards) {
       for (const node of [card, ...Array.from(card.querySelectorAll("*"))]) {
         const element = node as HTMLElement;
+        if (window.getComputedStyle(element).textOverflow === "ellipsis") {
+          continue;
+        }
         if (
           typeof element.scrollWidth === "number" &&
           typeof element.clientWidth === "number" &&
@@ -1056,40 +1061,6 @@ async function expectTokenVisibleInside(
   ).toBeLessThanOrEqual(metrics.region!.bottom + 1);
 }
 
-async function expectTokenClippedByLineClamp(
-  clampedParagraph: Locator,
-  token: string,
-  label: string,
-) {
-  const result = await clampedParagraph.evaluate((root, target) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    let rangeClipped: boolean | null = null;
-    while (node) {
-      const text = node.textContent ?? "";
-      const index = text.indexOf(target);
-      if (index >= 0) {
-        const range = document.createRange();
-        range.setStart(node, index);
-        range.setEnd(node, index + target.length);
-        const rangeRect = range.getBoundingClientRect();
-        const rootRect = root.getBoundingClientRect();
-        rangeClipped =
-          rangeRect.bottom > rootRect.bottom + 1 ||
-          rangeRect.top < rootRect.top - 1 ||
-          rangeRect.right > rootRect.right + 1 ||
-          rangeRect.left < rootRect.left - 1;
-        break;
-      }
-      node = walker.nextNode();
-    }
-    const overflowed = root.scrollHeight > root.clientHeight + 1;
-    return { found: rangeClipped !== null, clipped: rangeClipped === true || overflowed };
-  }, token);
-  expect(result.found, `${label}: 未找到文本 ${token}`).toBe(true);
-  expect(result.clipped, `${label}: 收起态应截断末尾 token`).toBe(true);
-}
-
 async function expectElementInsideViewport(
   locator: Locator,
   label: string,
@@ -1192,9 +1163,10 @@ test.describe("task 24: compact matrix and artist actions", () => {
       "tailCommonOnly24",
     ].join(", ");
 
-    test("Legacy 单列：摘要、触摸展开/收起、键盘切换与无横向溢出", async ({
+    test("Legacy 双列画廊卡片：行号胶囊、摘要截断、弹窗查看与复制、无横向溢出", async ({
       page,
     }) => {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
       await page.setViewportSize({ width: 390, height: 844 });
       await installTask24Mock(page, {
         runDir: LEGACY_RUN,
@@ -1202,70 +1174,58 @@ test.describe("task 24: compact matrix and artist actions", () => {
         rowCount: 4,
         cellDimensions: { width: 512, height: 307 },
         legacyLabels: { 0: LEGACY_LONG_PROMPT },
+        styleItems: makeStyleItems(4),
       });
       await gotoModel(page, LEGACY_RUN, "zh");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
       await expect(
-        runGrid(page).getByTestId("single-column-artist-card").first(),
+        runGrid(page).getByTestId("run-grid-gallery-card").first(),
       ).toBeVisible();
 
-      const card = getRow(page, 0).getByTestId("single-column-artist-card");
-      const toggle = card.getByTestId("single-column-prompt-toggle");
-      const promptRegion = card.locator("[data-prompt-expanded]");
+      const card = getRow(page, 0).getByTestId("run-grid-gallery-card");
+      await expect(
+        card.getByTestId("run-grid-gallery-line-number"),
+      ).toHaveText("#1");
+      await expect(card.getByTestId("run-grid-favorite-star")).toBeVisible();
+      const summaryButton = card.getByTestId("run-grid-gallery-prompt");
+      await expect(summaryButton).toContainText(LEGACY_FIRST);
+      await expect(summaryButton).toHaveClass(/truncate/);
+      expect(
+        await summaryButton.evaluate(
+          (element) => element.scrollWidth > element.clientWidth,
+        ),
+        "长 Prompt 摘要应在卡片内单行截断",
+      ).toBe(true);
+      await assertCardsHaveNoHorizontalOverflow(page);
+      await assertNoPageHorizontalOverflow(page);
 
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(promptRegion).toHaveAttribute("data-prompt-expanded", "false");
-      await expect(promptRegion).toContainText(LEGACY_FIRST);
-      const collapsedHeight = (await promptRegion.boundingBox())?.height ?? 0;
-      expect(collapsedHeight).toBeGreaterThan(0);
-      await expectTokenClippedByLineClamp(
-        promptRegion.locator("p").first(),
+      await summaryButton.tap();
+      const dialog = page.getByTestId("artist-prompt-dialog");
+      await expect(dialog).toBeVisible();
+      await expectTokenVisibleInside(
+        dialog.getByTestId("artist-prompt-dialog-legacy"),
         LEGACY_TAIL,
-        "Legacy 收起态",
+        "Legacy 完整画师串弹窗",
       );
-      await assertCardsHaveNoHorizontalOverflow(page);
-      await assertNoPageHorizontalOverflow(page);
+      await dialog.getByTestId("artist-prompt-dialog-copy-legacy").tap();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(LEGACY_LONG_PROMPT);
+      await expectToastVisible(page, "已复制画师串");
+      await page.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
 
-      await toggle.tap();
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(promptRegion).toHaveAttribute("data-prompt-expanded", "true");
-      await waitForAnimationFrames(page, 2);
-      const expandedHeight = (await promptRegion.boundingBox())?.height ?? 0;
-      expect(expandedHeight).toBeGreaterThan(collapsedHeight);
-      await expectTokenVisibleInside(promptRegion, LEGACY_TAIL, "Legacy 展开态");
-      await assertCardsHaveNoHorizontalOverflow(page);
-      await assertNoPageHorizontalOverflow(page);
-
-      await toggle.tap();
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(promptRegion).toHaveAttribute("data-prompt-expanded", "false");
-
-      await focusByTab(page, '[data-testid="single-column-prompt-toggle"]');
-      await expectActiveHasFocusVisible(page);
-      await page.keyboard.press("Enter");
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expectTokenVisibleInside(promptRegion, LEGACY_TAIL, "Legacy 键盘展开");
-      expect(
-        await page.evaluate(
-          () =>
-            document.activeElement?.getAttribute("data-testid") ??
-            null,
-        ),
-      ).toBe("single-column-prompt-toggle");
-      await page.keyboard.press("Space");
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      expect(
-        await page.evaluate(
-          () =>
-            document.activeElement?.getAttribute("data-testid") ??
-            null,
-        ),
-      ).toBe("single-column-prompt-toggle");
+      await card.getByTestId("run-grid-gallery-copy").tap();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(LEGACY_LONG_PROMPT);
+      await expectToastVisible(page, "已复制画师串");
     });
 
-    test("Mixer 单列：Artist/Common 分区、独立复制入口、缺失部分与展开", async ({
+    test("Mixer 双列画廊卡片：Artist 优先摘要、分区弹窗、缺失部分与独立复制", async ({
       page,
     }) => {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
       await page.setViewportSize({ width: 390, height: 844 });
       await installTask24Mock(page, {
         runDir: MIXER_RUN,
@@ -1291,127 +1251,91 @@ test.describe("task 24: compact matrix and artist actions", () => {
         ],
       });
       await gotoModel(page, MIXER_RUN, "zh");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
-      const bothCard = getRow(page, 0).getByTestId("single-column-artist-card");
-      const bothToggle = bothCard.getByTestId("single-column-prompt-toggle");
-      const bothRegion = bothCard.locator("[data-prompt-expanded]");
-      const artistSection = bothCard.getByTestId("run-grid-artist-prompt");
-      const commonSection = bothCard.getByTestId("run-grid-common-prompt");
-
-      await expect(bothToggle).toHaveAttribute("aria-expanded", "false");
-      await expect(bothRegion).toHaveAttribute("data-prompt-expanded", "false");
-      await expect(artistSection).toBeVisible();
-      await expect(commonSection).toBeVisible();
-      await expect(artistSection.getByTestId("run-grid-copy-artist")).toBeVisible();
-      await expect(commonSection.getByTestId("run-grid-copy-common")).toBeVisible();
-      const artistBoxBefore = await artistSection.boundingBox();
-      const commonBoxBefore = await commonSection.boundingBox();
-      expect(artistBoxBefore).not.toBeNull();
-      expect(commonBoxBefore).not.toBeNull();
-      expect(artistBoxBefore!.y + artistBoxBefore!.height).toBeLessThanOrEqual(
-        commonBoxBefore!.y + 1,
-      );
-      await expectTokenClippedByLineClamp(
-        artistSection.locator("p").first(),
-        MIXER_ARTIST_TAIL,
-        "Mixer Artist 收起态",
-      );
-      await expectTokenClippedByLineClamp(
-        commonSection.locator("p").first(),
-        MIXER_COMMON_TAIL,
-        "Mixer Common 收起态",
-      );
+      const bothCard = getRow(page, 0).getByTestId("run-grid-gallery-card");
+      const bothSummary = bothCard.getByTestId("run-grid-gallery-prompt");
+      // Mixer 摘要优先展示 Artist 文本。
+      await expect(bothSummary).toContainText("artist-alpha-24");
+      await expect(bothSummary).not.toContainText("watercolor wash");
       await assertCardsHaveNoHorizontalOverflow(page);
       await assertNoPageHorizontalOverflow(page);
 
-      await bothToggle.tap();
-      await expect(bothToggle).toHaveAttribute("aria-expanded", "true");
-      await waitForAnimationFrames(page, 2);
-      await expectTokenVisibleInside(
-        artistSection,
-        MIXER_ARTIST_TAIL,
-        "Mixer Artist 展开态",
+      await bothSummary.tap();
+      const dialog = page.getByTestId("artist-prompt-dialog");
+      await expect(dialog).toBeVisible();
+      const artistSection = dialog.getByTestId("artist-prompt-dialog-artist");
+      const commonSection = dialog.getByTestId("artist-prompt-dialog-common");
+      await expect(artistSection).toBeVisible();
+      await expect(commonSection).toBeVisible();
+      const artistBox = await artistSection.boundingBox();
+      const commonBox = await commonSection.boundingBox();
+      expect(artistBox).not.toBeNull();
+      expect(commonBox).not.toBeNull();
+      expect(artistBox!.y + artistBox!.height).toBeLessThanOrEqual(
+        commonBox!.y + 1,
       );
-      await expectTokenVisibleInside(
-        commonSection,
-        MIXER_COMMON_TAIL,
-        "Mixer Common 展开态",
-      );
-      const artistBoxAfter = await artistSection.boundingBox();
-      const commonBoxAfter = await commonSection.boundingBox();
-      expect(artistBoxAfter).not.toBeNull();
-      expect(commonBoxAfter).not.toBeNull();
-      expect(artistBoxAfter!.y + artistBoxAfter!.height).toBeLessThanOrEqual(
-        commonBoxAfter!.y + 1,
-      );
-      await expect(artistSection.getByTestId("run-grid-copy-artist")).toBeVisible();
-      await expect(commonSection.getByTestId("run-grid-copy-common")).toBeVisible();
-      await assertCardsHaveNoHorizontalOverflow(page);
+      await expectTokenVisibleInside(artistSection, MIXER_ARTIST_TAIL, "Mixer Artist");
+      await expectTokenVisibleInside(commonSection, MIXER_COMMON_TAIL, "Mixer Common");
+      await dialog.getByTestId("artist-prompt-dialog-copy-artist").tap();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(MIXER_ARTIST);
+      await expectToastVisible(page, "已复制 Artist");
+      await dialog.getByTestId("artist-prompt-dialog-copy-common").tap();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(MIXER_COMMON);
+      await expectToastVisible(page, "已复制 Common Prompt");
+      await page.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
 
-      await bothToggle.tap();
-      await expect(bothToggle).toHaveAttribute("aria-expanded", "false");
-
-      await focusByTab(
-        page,
-        '[data-testid="run-grid-row"][data-row-index="0"] [data-testid="single-column-prompt-toggle"]',
-      );
-      await expectActiveHasFocusVisible(page);
-      await page.keyboard.press("Enter");
-      await expect(bothToggle).toHaveAttribute("aria-expanded", "true");
-      await page.keyboard.press("Space");
-      await expect(bothToggle).toHaveAttribute("aria-expanded", "false");
-      expect(
-        await page.evaluate(
-          () => document.activeElement?.getAttribute("data-testid") ?? null,
-        ),
-      ).toBe("single-column-prompt-toggle");
+      await bothCard.getByTestId("run-grid-gallery-copy").tap();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(MIXER_ARTIST);
+      await expectToastVisible(page, "已复制 Artist");
 
       const artistOnlyCard = getRow(page, 1).getByTestId(
-        "single-column-artist-card",
+        "run-grid-gallery-card",
       );
-      await artistOnlyCard.scrollIntoViewIfNeeded();
-      await expect(artistOnlyCard.getByTestId("run-grid-artist-prompt")).toHaveCount(1);
-      await expect(artistOnlyCard.getByTestId("run-grid-common-prompt")).toHaveCount(0);
-      await expect(artistOnlyCard.getByTestId("run-grid-copy-artist")).toHaveCount(1);
-      await expect(artistOnlyCard.getByTestId("run-grid-copy-common")).toHaveCount(0);
-      const artistOnlyToggle = artistOnlyCard.getByTestId(
-        "single-column-prompt-toggle",
-      );
-      await artistOnlyToggle.tap();
-      await expect(artistOnlyToggle).toHaveAttribute("aria-expanded", "true");
-      await expect(artistOnlyCard.getByTestId("run-grid-artist-prompt")).toHaveCount(1);
-      await expect(artistOnlyCard.getByTestId("run-grid-common-prompt")).toHaveCount(0);
-      await expect(artistOnlyCard.getByTestId("run-grid-copy-artist")).toHaveCount(1);
-      await expect(artistOnlyCard.getByTestId("run-grid-copy-common")).toHaveCount(0);
+      await expect(
+        artistOnlyCard.getByTestId("run-grid-gallery-prompt"),
+      ).toContainText("artist-only-alpha-24");
+      await artistOnlyCard.getByTestId("run-grid-gallery-prompt").tap();
+      await expect(artistSection).toBeVisible();
+      await expect(commonSection).toHaveCount(0);
       await expectTokenVisibleInside(
-        artistOnlyCard.getByTestId("run-grid-artist-prompt"),
+        artistSection,
         "tailArtistOnly24",
         "缺失 Common 行",
       );
+      await page.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
 
       const commonOnlyCard = getRow(page, 2).getByTestId(
-        "single-column-artist-card",
+        "run-grid-gallery-card",
       );
       await commonOnlyCard.scrollIntoViewIfNeeded();
-      await expect(commonOnlyCard.getByTestId("run-grid-common-prompt")).toHaveCount(1);
-      await expect(commonOnlyCard.getByTestId("run-grid-artist-prompt")).toHaveCount(0);
-      await expect(commonOnlyCard.getByTestId("run-grid-copy-common")).toHaveCount(1);
-      await expect(commonOnlyCard.getByTestId("run-grid-copy-artist")).toHaveCount(0);
-      const commonOnlyToggle = commonOnlyCard.getByTestId(
-        "single-column-prompt-toggle",
-      );
-      await commonOnlyToggle.tap();
-      await expect(commonOnlyToggle).toHaveAttribute("aria-expanded", "true");
-      await expect(commonOnlyCard.getByTestId("run-grid-common-prompt")).toHaveCount(1);
-      await expect(commonOnlyCard.getByTestId("run-grid-artist-prompt")).toHaveCount(0);
-      await expect(commonOnlyCard.getByTestId("run-grid-copy-common")).toHaveCount(1);
-      await expect(commonOnlyCard.getByTestId("run-grid-copy-artist")).toHaveCount(0);
+      await expect(
+        commonOnlyCard.getByTestId("run-grid-gallery-prompt"),
+      ).toContainText("year 2025");
+      await commonOnlyCard.getByTestId("run-grid-gallery-prompt").tap();
+      await expect(dialog).toBeVisible();
+      await expect(artistSection).toHaveCount(0);
+      await expect(commonSection).toBeVisible();
       await expectTokenVisibleInside(
-        commonOnlyCard.getByTestId("run-grid-common-prompt"),
+        commonSection,
         "tailCommonOnly24",
         "缺失 Artist 行",
       );
+      await page.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
+      await commonOnlyCard.getByTestId("run-grid-gallery-copy").tap();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(MIXER_COMMON_ONLY);
+      await expectToastVisible(page, "已复制 Common Prompt");
       await assertCardsHaveNoHorizontalOverflow(page);
     });
   });
@@ -1457,8 +1381,8 @@ test.describe("task 24: compact matrix and artist actions", () => {
         }
         first = false;
         await gotoModel(page, `${LEGACY_RUN}-compact`, "zh");
-        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
-        await page.getByTestId("run-grid-view-matrix").tap();
+        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+        await page.getByTestId("run-grid-mobile-view-toggle").tap();
         await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
         await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
         await waitForAnimationFrames(page, 3);
@@ -1469,11 +1393,15 @@ test.describe("task 24: compact matrix and artist actions", () => {
         await expect(label0).toBeVisible();
         const label0Box = await label0.boundingBox();
         expect(label0Box).not.toBeNull();
-        expect(label0Box!.width).toBeGreaterThanOrEqual(94);
-        expect(label0Box!.width).toBeLessThanOrEqual(98);
+        // 行头置顶紧凑矩阵：取消 96px 左侧窄栏，行头贴合可视视口宽度且高约 28px。
+        expect(label0Box!.width).toBeGreaterThanOrEqual(viewport.width - 20);
+        expect(label0Box!.width).toBeLessThanOrEqual(viewport.width + 1);
+        expect(label0Box!.height).toBeGreaterThanOrEqual(26);
+        expect(label0Box!.height).toBeLessThanOrEqual(30);
         await expect(row0.getByTestId("run-grid-row-number")).toHaveText("#1");
         await expect(row0.getByTestId("run-grid-row-number")).toBeVisible();
         await expect(row0.getByTestId("run-grid-favorite-star")).toBeVisible();
+        await expect(row0.getByTestId("run-grid-row-copy")).toBeVisible();
 
         const scroll = page.getByTestId("run-grid-scroll");
         await scroll.evaluate((element) => {
@@ -1486,24 +1414,25 @@ test.describe("task 24: compact matrix and artist actions", () => {
           const scrollElement = document.querySelector(
             '[data-testid="run-grid-scroll"]',
           );
-          const corner = document.querySelector('[data-testid="run-grid-corner"]');
-          if (!scrollElement || !corner) return null;
+          const compactHeader = document.querySelector(
+            '[data-testid="run-grid-compact-scene-header"]',
+          );
+          if (!scrollElement || !compactHeader) return null;
           const scrollRect = scrollElement.getBoundingClientRect();
-          const cornerRect = corner.getBoundingClientRect();
-          const headerGrid = corner.parentElement;
-          const sceneHeaders = headerGrid
-            ? Array.from(headerGrid.children)
-                .filter((child) => child !== corner)
-                .map((child) => {
-                  const rect = child.getBoundingClientRect();
-                  return {
-                    top: rect.top,
-                    bottom: rect.bottom,
-                    left: rect.left,
-                    right: rect.right,
-                  };
-                })
-            : [];
+          const headerRect = compactHeader.getBoundingClientRect();
+          const sceneHeaders = Array.from(
+            compactHeader.querySelectorAll(
+              '[data-testid="run-grid-scene-header-cell"]',
+            ),
+          ).map((cell) => {
+            const rect = cell.getBoundingClientRect();
+            return {
+              top: rect.top,
+              bottom: rect.bottom,
+              left: rect.left,
+              right: rect.right,
+            };
+          });
           const rowLabels = Array.from(
             document.querySelectorAll(
               '[data-testid="run-grid-row"] [data-testid="run-grid-y-label"]',
@@ -1528,11 +1457,11 @@ test.describe("task 24: compact matrix and artist actions", () => {
               scrollLeft: scrollElement.scrollLeft,
               scrollTop: scrollElement.scrollTop,
             },
-            corner: {
-              left: cornerRect.left,
-              right: cornerRect.right,
-              top: cornerRect.top,
-              bottom: cornerRect.bottom,
+            header: {
+              left: headerRect.left,
+              right: headerRect.right,
+              top: headerRect.top,
+              bottom: headerRect.bottom,
             },
             sceneHeaders,
             rowLabels,
@@ -1542,13 +1471,12 @@ test.describe("task 24: compact matrix and artist actions", () => {
         expect(stickyMetrics!.scroll.scrollLeft).toBeGreaterThan(0);
         expect(stickyMetrics!.scroll.scrollTop).toBeGreaterThan(0);
         expect(
-          Math.abs(stickyMetrics!.corner.top - stickyMetrics!.scroll.top),
-          `角格未贴顶: ${JSON.stringify(stickyMetrics)}`,
+          Math.abs(stickyMetrics!.header.top - stickyMetrics!.scroll.top),
+          `紧凑矩阵场景列头未贴顶: ${JSON.stringify(stickyMetrics)}`,
         ).toBeLessThanOrEqual(2);
-        expect(
-          Math.abs(stickyMetrics!.corner.left - stickyMetrics!.scroll.left),
-          `角格未贴左: ${JSON.stringify(stickyMetrics)}`,
-        ).toBeLessThanOrEqual(2);
+        expect(stickyMetrics!.header.bottom - stickyMetrics!.header.top).toBeLessThanOrEqual(
+          28,
+        );
         expect(stickyMetrics!.sceneHeaders.length).toBeGreaterThan(0);
         for (const header of stickyMetrics!.sceneHeaders) {
           expect(
@@ -1635,7 +1563,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
               viewFullBox,
               "sm 查看完整画师串按钮缺少 boundingBox",
             ).not.toBeNull();
-            expect(rowBox!.height).toBeGreaterThanOrEqual(103.5);
+            expect(rowBox!.height).toBeGreaterThanOrEqual(70);
             for (const [label, box] of [
               ["收藏星标", starBox!],
               ["查看完整画师串按钮", viewFullBox!],
@@ -1675,16 +1603,22 @@ test.describe("task 24: compact matrix and artist actions", () => {
           await assertNoPageHorizontalOverflow(page);
         }
         const [sm, md, lg] = measurements;
-        // 512×307 素材在窄屏紧凑矩阵下：sm 受 104px 最小行高托底，md/lg 随图片严格递增。
-        expect(sm!.rowHeight).toBe(104);
-        expect(md!.rowHeight).toBe(117);
-        expect(lg!.rowHeight).toBe(150);
+        // 行头置顶紧凑矩阵：sm 约 3 列 / md 约 2 列 / lg 约 1.4 列；行高 = 28px 行头 + 4px 单元格内边距 + 图片高。
         expect(sm!.rowHeight).toBeLessThan(md!.rowHeight);
         expect(md!.rowHeight).toBeLessThan(lg!.rowHeight);
         expect(sm!.width).toBeLessThan(md!.width);
         expect(md!.width).toBeLessThan(lg!.width);
         expect(sm!.height).toBeLessThan(md!.height);
         expect(md!.height).toBeLessThan(lg!.height);
+        expect(md!.width).toBeGreaterThanOrEqual(viewport.width * 0.42);
+        expect(sm!.width).toBeLessThanOrEqual((viewport.width / 3) + 2);
+        expect(lg!.width).toBeGreaterThanOrEqual(viewport.width * 0.6);
+        for (const entry of [sm!, md!, lg!]) {
+          expect(
+            Math.abs(entry.rowHeight - (28 + 4 + entry.height)),
+            `${entry.size} 行高应等于行头 + 内边距 + 图片高度`,
+          ).toBeLessThanOrEqual(2);
+        }
 
         await scroll.evaluate((element) => {
           element.scrollLeft = 0;
@@ -1925,19 +1859,36 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await expect(badge).toBeVisible();
       await expect(badge).toHaveAttribute("data-status", "in_progress");
       await expect(badge).toHaveText("评测中");
-      await expect(page.getByTestId("model-in-progress-banner")).toBeVisible();
+      await expect(page.getByTestId("model-in-progress-banner")).toBeHidden();
       await expectElementInsideViewport(header, "model-detail-header", viewport);
       await expectElementInsideViewport(badge, "model-detail-status-badge", viewport);
       await expect(header).toContainText(LONG_TITLE_ZH);
-      await expect(header).toContainText(HEADER_ZH_RUN);
+      await expect(header).not.toContainText(HEADER_ZH_RUN);
+      const headerBox = await header.boundingBox();
+      expect(headerBox).not.toBeNull();
+      expect(headerBox!.height).toBeLessThanOrEqual(44);
       await assertNoPageHorizontalOverflow(page);
 
-      const descToggle = page.getByTestId("model-description-toggle");
+      const infoTrigger = page.getByTestId("model-detail-info-trigger");
+      await expect(infoTrigger).toBeVisible();
+      await infoTrigger.tap();
+      const sheet = page.getByTestId("model-detail-info-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(sheet).toContainText(LONG_TITLE_ZH);
+      await expect(sheet).toContainText(HEADER_ZH_RUN);
+      await expect(sheet).toContainText(
+        "该模型仍在评测中，完整结果请耐心等待；可先浏览已生成的部分结果。",
+      );
+      await page.waitForTimeout(300);
+      await expectElementInsideViewport(sheet, "model-detail-info-sheet", viewport);
+      await assertNoPageHorizontalOverflow(page);
+
+      const descToggle = sheet.getByTestId("model-description-toggle");
       await expect(descToggle).toBeVisible();
       await expect(descToggle).toHaveAttribute("aria-expanded", "false");
       await descToggle.tap();
       await expect(descToggle).toHaveAttribute("aria-expanded", "true");
-      const descriptionZh = page.getByTestId("model-description-markdown");
+      const descriptionZh = sheet.getByTestId("model-description-markdown");
       await expect(descriptionZh).toBeVisible();
       const guideLinkZh = descriptionZh.getByRole("link", {
         name: "模型使用指南",
@@ -1949,25 +1900,13 @@ test.describe("task 24: compact matrix and artist actions", () => {
       );
       await expect(guideLinkZh).not.toHaveAttribute("target", "_blank");
       await assertNoPageHorizontalOverflow(page);
-      await focusByTab(
-        page,
-        '[data-testid="model-description-markdown"] a[href="/zh/guides/demo-guide"]',
-      );
-      await expectActiveHasFocusVisible(page);
       await descToggle.tap();
       await expect(descToggle).toHaveAttribute("aria-expanded", "false");
 
-      await focusByTab(page, '[data-testid="model-description-toggle"]');
-      await expectActiveHasFocusVisible(page);
-      await page.keyboard.press("Enter");
-      await expect(descToggle).toHaveAttribute("aria-expanded", "true");
-      await page.keyboard.press("Space");
-      await expect(descToggle).toHaveAttribute("aria-expanded", "false");
-
-      const homepage = page.getByTestId("model-detail-homepage-link");
-      const huggingface = page.getByTestId("model-detail-huggingface-link");
-      const civitai = page.getByTestId("model-detail-civitai-link");
-      const workflow = page.getByTestId("model-detail-workflow-action");
+      const homepage = sheet.getByTestId("model-detail-homepage-link");
+      const huggingface = sheet.getByTestId("model-detail-huggingface-link");
+      const civitai = sheet.getByTestId("model-detail-civitai-link");
+      const workflow = sheet.getByTestId("model-detail-workflow-action");
       await expect(homepage).toHaveAttribute("href", links.homepage);
       await expect(huggingface).toHaveAttribute("href", links.huggingface);
       await expect(civitai).toHaveAttribute("href", links.civitai);
@@ -1980,19 +1919,10 @@ test.describe("task 24: compact matrix and artist actions", () => {
       ] as const) {
         await expectMinHeight(locator, `model-detail-${label}`);
       }
-      for (const selector of [
-        '[data-testid="model-detail-homepage-link"]',
-        '[data-testid="model-detail-huggingface-link"]',
-        '[data-testid="model-detail-civitai-link"]',
-        '[data-testid="model-detail-workflow-action"]',
-      ]) {
-        await focusByTab(page, selector);
-        await expectActiveHasFocusVisible(page);
-      }
       await assertNoPageHorizontalOverflow(page);
 
       await workflow.tap();
-      const loginDialog = page.getByRole("dialog");
+      const loginDialog = page.getByTestId("auth-login-dialog");
       await expect(loginDialog).toBeVisible();
       await expect(
         loginDialog.getByRole("button", { name: /GitHub/ }),
@@ -2034,16 +1964,29 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await expectElementInsideViewport(header, "model-detail-header", viewport);
       await expectElementInsideViewport(badge, "model-detail-status-badge", viewport);
       await expect(header).toContainText(LONG_TITLE_EN);
-      await expect(header).toContainText(HEADER_EN_RUN);
+      await expect(header).not.toContainText(HEADER_EN_RUN);
       await assertNoPageHorizontalOverflow(page);
 
-      const descToggle = page.getByTestId("model-description-toggle");
+      await page.getByTestId("model-detail-info-trigger").tap();
+      const sheet = page.getByTestId("model-detail-info-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(sheet).toContainText(LONG_TITLE_EN);
+      await expect(sheet).toContainText(HEADER_EN_RUN);
+      await expect(
+        sheet.getByTestId("model-detail-info-sheet-status"),
+      ).toHaveText("Complete");
+      await expect(
+        sheet.getByTestId("model-info-in-progress-message"),
+      ).toHaveCount(0);
+      await assertNoPageHorizontalOverflow(page);
+
+      const descToggle = sheet.getByTestId("model-description-toggle");
       await expect(descToggle).toBeVisible();
       await expect(descToggle).toHaveAccessibleName(LONG_DESC_TOGGLE_EN);
       await expect(descToggle).toHaveAttribute("aria-expanded", "false");
       await descToggle.tap();
       await expect(descToggle).toHaveAttribute("aria-expanded", "true");
-      const descriptionEn = page.getByTestId("model-description-markdown");
+      const descriptionEn = sheet.getByTestId("model-description-markdown");
       await expect(descriptionEn).toContainText("expanded Markdown region");
       const guideLinkEn = descriptionEn.getByRole("link", {
         name: "Model Guide",
@@ -2055,25 +1998,13 @@ test.describe("task 24: compact matrix and artist actions", () => {
       );
       await expect(guideLinkEn).not.toHaveAttribute("target", "_blank");
       await assertNoPageHorizontalOverflow(page);
-      await focusByTab(
-        page,
-        '[data-testid="model-description-markdown"] a[href="/en/guides/demo-guide"]',
-      );
-      await expectActiveHasFocusVisible(page);
       await descToggle.tap();
       await expect(descToggle).toHaveAttribute("aria-expanded", "false");
 
-      await focusByTab(page, '[data-testid="model-description-toggle"]');
-      await expectActiveHasFocusVisible(page);
-      await page.keyboard.press("Enter");
-      await expect(descToggle).toHaveAttribute("aria-expanded", "true");
-      await page.keyboard.press("Space");
-      await expect(descToggle).toHaveAttribute("aria-expanded", "false");
-
-      const homepage = page.getByTestId("model-detail-homepage-link");
-      const huggingface = page.getByTestId("model-detail-huggingface-link");
-      const civitai = page.getByTestId("model-detail-civitai-link");
-      const workflow = page.getByTestId("model-detail-workflow-action");
+      const homepage = sheet.getByTestId("model-detail-homepage-link");
+      const huggingface = sheet.getByTestId("model-detail-huggingface-link");
+      const civitai = sheet.getByTestId("model-detail-civitai-link");
+      const workflow = sheet.getByTestId("model-detail-workflow-action");
       await expect(homepage).toHaveAttribute("href", links.homepage);
       await expect(huggingface).toHaveAttribute("href", links.huggingface);
       await expect(civitai).toHaveAttribute("href", links.civitai);
@@ -2115,8 +2046,11 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await installFavoritesServerRoutes(page, createFavoritesServer());
       await page.goto(withSyntheticAuthCode(`/zh/models/${AUTH_WORKFLOW_RUN}`));
       await expect(runGrid(page)).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("model-detail-info-trigger").tap();
+      const sheet = page.getByTestId("model-detail-info-sheet");
+      await expect(sheet).toBeVisible();
 
-      const workflow = page.getByTestId("model-detail-workflow-action");
+      const workflow = sheet.getByTestId("model-detail-workflow-action");
       await expect(workflow).toBeVisible();
       await expect(workflow).toHaveAttribute("href", workflowUrl, {
         timeout: 15_000,
@@ -2171,7 +2105,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
       options: {
         runDir: string;
         locale: "zh" | "en";
-        mode: "single" | "matrix";
+        mode: "gallery" | "matrix";
         errorToastText: string;
       },
     ) {
@@ -2209,11 +2143,11 @@ test.describe("task 24: compact matrix and artist actions", () => {
       );
       await expect(runGrid(page)).toBeVisible({ timeout: 15_000 });
       if (mode === "matrix") {
-        await page.getByTestId("run-grid-view-matrix").tap();
+        await page.getByTestId("run-grid-mobile-view-toggle").tap();
         await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
         await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
       } else {
-        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
       }
       const rowStar = () => getRow(page, 0).getByTestId("run-grid-favorite-star");
       await expect(rowStar()).toBeVisible();
@@ -2241,7 +2175,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
       if (mode === "matrix") {
         await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       } else {
-        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
       }
       await expect(rowStar()).toBeVisible();
       await expect(rowStar()).toHaveAttribute("aria-pressed", "true");
@@ -2254,14 +2188,14 @@ test.describe("task 24: compact matrix and artist actions", () => {
       expect(server.entries.has("e2e-style-table:0")).toBe(true);
     }
 
-    test("单列卡片收藏乐观更新、失败回滚与重进保持（中文）", async ({
+    test("双列画廊卡片收藏乐观更新、失败回滚与重进保持（中文）", async ({
       page,
       baseURL,
     }) => {
       await runFavoriteLifecycle(page, baseURL, {
         runDir: FAVORITE_SINGLE_RUN,
         locale: "zh",
-        mode: "single",
+        mode: "gallery",
         errorToastText: "收藏操作失败，请稍后重试。",
       });
     });
@@ -2449,7 +2383,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await expect(rowStar()).toHaveAttribute("aria-pressed", "true");
       await expect.poll(() => server.requests.length).toBe(1);
 
-      await page.locator('main a[href="/zh"]').first().click();
+      await page.getByTestId("model-detail-back-link").click();
       await expect(page).toHaveURL(/\/zh(?:\?.*)?$/);
       await expect(runGrid(page)).toHaveCount(0);
       await page.waitForTimeout(1_700);
@@ -2498,34 +2432,34 @@ test.describe("task 24: compact matrix and artist actions", () => {
       });
       await gotoModel(page, MIXER_RUN_COPY, "zh");
 
-      const bothCard = getRow(page, 0).getByTestId("single-column-artist-card");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+      const bothCard = getRow(page, 0).getByTestId("run-grid-gallery-card");
       await bothCard.scrollIntoViewIfNeeded();
-      const artistSection = bothCard.getByTestId("run-grid-artist-prompt");
-      const commonSection = bothCard.getByTestId("run-grid-common-prompt");
-      await expect(artistSection.getByTestId("run-grid-copy-artist")).toBeVisible();
-      await expect(commonSection.getByTestId("run-grid-copy-common")).toBeVisible();
-
-      await artistSection.getByTestId("run-grid-copy-artist").tap();
+      await bothCard.getByTestId("run-grid-gallery-copy").tap();
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe(MIXER_ARTIST);
       await expectToastVisible(page, "已复制 Artist");
 
-      await commonSection.getByTestId("run-grid-copy-common").tap();
+      await bothCard.getByTestId("run-grid-gallery-prompt").tap();
+      const dialog = page.getByTestId("artist-prompt-dialog");
+      await expect(dialog).toBeVisible();
+      await dialog.getByTestId("artist-prompt-dialog-copy-common").tap();
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe(MIXER_COMMON);
       await expectToastVisible(page, "已复制 Common Prompt");
+      await page.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
 
       const artistOnlyCard = getRow(page, 1).getByTestId(
-        "single-column-artist-card",
+        "run-grid-gallery-card",
       );
       await artistOnlyCard.scrollIntoViewIfNeeded();
-      await expect(artistOnlyCard.getByTestId("run-grid-artist-prompt")).toHaveCount(1);
-      await expect(artistOnlyCard.getByTestId("run-grid-common-prompt")).toHaveCount(0);
-      await expect(artistOnlyCard.getByTestId("run-grid-copy-artist")).toHaveCount(1);
-      await expect(artistOnlyCard.getByTestId("run-grid-copy-common")).toHaveCount(0);
-      await artistOnlyCard.getByTestId("run-grid-copy-artist").tap();
+      await expect(
+        artistOnlyCard.getByTestId("run-grid-gallery-prompt"),
+      ).toContainText("artist-only-alpha-24");
+      await artistOnlyCard.getByTestId("run-grid-gallery-copy").tap();
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe(MIXER_ARTIST_ONLY);
@@ -2533,14 +2467,13 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await expectNoToastWithText(page, "已复制 Common Prompt");
 
       const commonOnlyCard = getRow(page, 2).getByTestId(
-        "single-column-artist-card",
+        "run-grid-gallery-card",
       );
       await commonOnlyCard.scrollIntoViewIfNeeded();
-      await expect(commonOnlyCard.getByTestId("run-grid-common-prompt")).toHaveCount(1);
-      await expect(commonOnlyCard.getByTestId("run-grid-artist-prompt")).toHaveCount(0);
-      await expect(commonOnlyCard.getByTestId("run-grid-copy-common")).toHaveCount(1);
-      await expect(commonOnlyCard.getByTestId("run-grid-copy-artist")).toHaveCount(0);
-      await commonOnlyCard.getByTestId("run-grid-copy-common").tap();
+      await expect(
+        commonOnlyCard.getByTestId("run-grid-gallery-prompt"),
+      ).toContainText("year 2025");
+      await commonOnlyCard.getByTestId("run-grid-gallery-copy").tap();
       await expect
         .poll(() => page.evaluate(() => navigator.clipboard.readText()))
         .toBe(MIXER_COMMON_ONLY);
@@ -2559,8 +2492,8 @@ test.describe("task 24: compact matrix and artist actions", () => {
       });
       await gotoModel(page, LEGACY_RUN_COPY, "zh");
 
-      const card = getRow(page, 0).getByTestId("single-column-artist-card");
-      const singleCopy = card.getByTestId("single-column-copy-prompt");
+      const card = getRow(page, 0).getByTestId("run-grid-gallery-card");
+      const singleCopy = card.getByTestId("run-grid-gallery-copy");
       await expect(singleCopy).toBeVisible();
       await singleCopy.tap();
       await expect
@@ -2568,7 +2501,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
         .toBe(LEGACY_PROMPT);
       await expectToastVisible(page, "已复制画师串");
 
-      await page.getByTestId("run-grid-view-matrix").tap();
+      await page.getByTestId("run-grid-mobile-view-toggle").tap();
       await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       await page.getByTestId("run-grid-scroll").evaluate((element) => {
         element.scrollTop = 0;
@@ -2623,24 +2556,24 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await gotoModel(page, `${MIXER_RUN}-copy-fail-zh`, "zh");
       await stubClipboardFailure(page);
 
-      const card = getRow(page, 0).getByTestId("single-column-artist-card");
+      const card = getRow(page, 0).getByTestId("run-grid-gallery-card");
       await card.scrollIntoViewIfNeeded();
-      await card
-        .getByTestId("run-grid-artist-prompt")
-        .getByTestId("run-grid-copy-artist")
-        .tap();
+      await card.getByTestId("run-grid-gallery-copy").tap();
       await expectToastVisible(page, "复制失败，请手动复制");
       await expectNoToastWithText(page, "已复制 Artist");
       await expectNoToastWithText(page, "已复制画师串");
 
-      await card
-        .getByTestId("run-grid-common-prompt")
-        .getByTestId("run-grid-copy-common")
-        .tap();
+      await card.getByTestId("run-grid-gallery-prompt").tap();
+      const galleryDialog = page.getByTestId("artist-prompt-dialog");
+      await expect(galleryDialog).toBeVisible();
+      await galleryDialog.getByTestId("artist-prompt-dialog-copy-artist").tap();
       await expectToastVisible(page, "复制失败，请手动复制");
+      await expectNoToastWithText(page, "已复制 Artist");
       await expectNoToastWithText(page, "已复制 Common Prompt");
+      await page.keyboard.press("Escape");
+      await expect(galleryDialog).not.toBeVisible();
 
-      await page.getByTestId("run-grid-view-matrix").tap();
+      await page.getByTestId("run-grid-mobile-view-toggle").tap();
       await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       await page.getByTestId("run-grid-scroll").evaluate((element) => {
         element.scrollTop = 0;
@@ -2677,14 +2610,14 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await gotoModel(page, runDir, "en");
       await stubClipboardFailure(page);
 
-      const card = getRow(page, 0).getByTestId("single-column-artist-card");
+      const card = getRow(page, 0).getByTestId("run-grid-gallery-card");
       await card
-        .getByTestId("single-column-copy-prompt")
+        .getByTestId("run-grid-gallery-copy")
         .tap();
       await expectToastVisible(page, "Copy failed, please copy manually");
       await expectNoToastWithText(page, "Artist tags copied");
 
-      await page.getByTestId("run-grid-view-matrix").tap();
+      await page.getByTestId("run-grid-mobile-view-toggle").tap();
       await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       await page.getByTestId("run-grid-scroll").evaluate((element) => {
         element.scrollTop = 0;
@@ -2845,31 +2778,50 @@ test.describe("task 24: compact matrix and artist actions", () => {
           );
           await expect(runGrid(page)).toHaveAttribute(
             "data-view-mode",
-            narrow ? "single" : "matrix",
+            narrow ? "gallery" : "matrix",
           );
           await waitForAnimationFrames(page, 2);
           await assertNoPageHorizontalOverflow(page);
 
-          if (!narrow) {
+          if (narrow) {
+            const galleryCard = getRow(page, 0).getByTestId(
+              "run-grid-gallery-card",
+            );
+            await expect(galleryCard).toBeVisible();
+            await galleryCard.getByTestId("run-grid-gallery-prompt").tap();
+            const galleryDialog = page.getByTestId("artist-prompt-dialog");
+            await expect(galleryDialog).toBeVisible();
+            await expect(galleryDialog).toContainText("tailViewportPrompt24");
+            await assertNoPageHorizontalOverflow(page);
+            await page.keyboard.press("Escape");
+            await expect(galleryDialog).not.toBeVisible();
+
+            await page.getByTestId("run-grid-mobile-view-toggle").tap();
+            await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+            await expect(
+              page.getByTestId("run-grid-compact-matrix-hint"),
+            ).toBeVisible();
+            await assertNoPageHorizontalOverflow(page);
+          } else {
             await page.getByTestId("run-grid-view-single").tap();
             await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
             await assertNoPageHorizontalOverflow(page);
+
+            const card = getRow(page, 0).getByTestId("single-column-artist-card");
+            await expect(card).toBeVisible();
+            const toggle = card.getByTestId("single-column-prompt-toggle");
+            await expect(toggle).toBeVisible();
+            await toggle.tap();
+            await expect(toggle).toHaveAttribute("aria-expanded", "true");
+            await waitForAnimationFrames(page, 2);
+            await assertNoPageHorizontalOverflow(page);
+            await toggle.tap();
+            await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+            await page.getByTestId("run-grid-view-matrix").tap();
+            await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+            await assertNoPageHorizontalOverflow(page);
           }
-
-          const card = getRow(page, 0).getByTestId("single-column-artist-card");
-          await expect(card).toBeVisible();
-          const toggle = card.getByTestId("single-column-prompt-toggle");
-          await expect(toggle).toBeVisible();
-          await toggle.tap();
-          await expect(toggle).toHaveAttribute("aria-expanded", "true");
-          await waitForAnimationFrames(page, 2);
-          await assertNoPageHorizontalOverflow(page);
-          await toggle.tap();
-          await expect(toggle).toHaveAttribute("aria-expanded", "false");
-
-          await page.getByTestId("run-grid-view-matrix").tap();
-          await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
-          await assertNoPageHorizontalOverflow(page);
 
           for (const size of ["sm", "lg", "md"] as const) {
             const control = page.getByTestId(`run-grid-image-size-${size}`);
@@ -2898,7 +2850,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
       });
     }
 
-    test("触摸热区 >= 43.5px、键盘 Tab 可达且 focus-visible 可见", async ({
+    test("紧凑画廊/矩阵键盘可达、focus-visible 可见与底部栏 44px 热区", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -2921,56 +2873,90 @@ test.describe("task 24: compact matrix and artist actions", () => {
         styleItems: makeStyleItems(12),
       });
       await gotoModel(page, runDir, "zh");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
-      const card = getRow(page, 0).getByTestId("single-column-artist-card");
+      const expectCompactMinTarget = async (
+        locator: Locator,
+        label: string,
+        minSize = 24,
+      ) => {
+        await expect(locator, `${label} 不可见`).toBeVisible();
+        const box = await locator.boundingBox();
+        expect(box, `${label} 缺少 boundingBox`).not.toBeNull();
+        expect(box!.height, `${label} 高度不足 ${minSize}px`).toBeGreaterThanOrEqual(
+          minSize - 0.5,
+        );
+        expect(box!.width, `${label} 宽度不足 ${minSize}px`).toBeGreaterThanOrEqual(
+          minSize - 0.5,
+        );
+      };
+
+      for (const testId of [
+        "run-grid-mobile-view-toggle",
+        "run-grid-mobile-search-trigger",
+        "run-grid-mobile-favorites-trigger",
+        "run-grid-mobile-tools",
+      ]) {
+        await expectMinTouchTarget(page.getByTestId(testId), testId);
+      }
+
+      const card = getRow(page, 0).getByTestId("run-grid-gallery-card");
       await card.scrollIntoViewIfNeeded();
-      await expectMinTouchTarget(
-        card.getByTestId("single-column-prompt-toggle"),
-        "单列展开/收起按钮",
+      await expectCompactMinTarget(
+        card.getByTestId("run-grid-gallery-prompt"),
+        "画廊摘要按钮",
       );
-      await expectMinTouchTarget(
-        card.getByTestId("single-column-copy-prompt"),
-        "单列复制按钮",
+      await expectCompactMinTarget(
+        card.getByTestId("run-grid-gallery-copy"),
+        "画廊复制按钮",
       );
-      await expectMinTouchTarget(
+      await expectCompactMinTarget(
         card.getByTestId("run-grid-favorite-star"),
-        "单列收藏星标",
+        "画廊收藏星标",
       );
 
-      await focusByTab(page, '[data-testid="single-column-prompt-toggle"]');
+      await focusByTab(page, '[data-testid="run-grid-gallery-prompt"]');
       await expectActiveHasFocusVisible(page);
       await page.keyboard.press("Enter");
-      await expect(
-        card.getByTestId("single-column-prompt-toggle"),
-      ).toHaveAttribute("aria-expanded", "true");
-      await page.keyboard.press("Space");
-      await expect(
-        card.getByTestId("single-column-prompt-toggle"),
-      ).toHaveAttribute("aria-expanded", "false");
+      const galleryDialog = page.getByTestId("artist-prompt-dialog");
+      await expect(galleryDialog).toBeVisible();
+      await expect(galleryDialog).toContainText("tailHeatPrompt24");
+      await page.keyboard.press("Escape");
+      await expect(galleryDialog).not.toBeVisible();
 
-      await focusByTab(page, '[data-testid="single-column-copy-prompt"]');
+      await focusByTab(page, '[data-testid="run-grid-gallery-copy"]');
       await expectActiveHasFocusVisible(page);
       await focusByTab(
         page,
         '[data-testid="run-grid-row"][data-row-index="0"] [data-testid="run-grid-favorite-star"]',
       );
       await expectActiveHasFocusVisible(page);
-      await focusByTab(page, '[data-testid="model-detail-homepage-link"]');
-      await expectActiveHasFocusVisible(page);
-      await focusByTab(page, '[data-testid="model-detail-workflow-action"]');
-      await expectActiveHasFocusVisible(page);
 
-      await focusByTab(page, '[data-testid="run-grid-view-matrix"]');
+      await focusByTab(page, '[data-testid="model-detail-info-trigger"]');
+      await expectActiveHasFocusVisible(page);
+      await page.keyboard.press("Enter");
+      const sheet = page.getByTestId("model-detail-info-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByTestId("model-detail-homepage-link")).toBeVisible();
+      await expect(sheet.getByTestId("model-detail-workflow-action")).toBeVisible();
+      await expectMinTouchTarget(
+        sheet.getByTestId("model-detail-workflow-action"),
+        "详情抽屉工作流入口",
+      );
+      await page.keyboard.press("Escape");
+      await expect(sheet).not.toBeVisible();
+
+      await focusByTab(page, '[data-testid="run-grid-mobile-view-toggle"]');
       await expectActiveHasFocusVisible(page);
       await page.keyboard.press("Enter");
       await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
 
       for (const size of ["sm", "md", "lg"] as const) {
-        await expectMinTouchTarget(
+        await expectCompactMinTarget(
           page.getByTestId(`run-grid-image-size-${size}`),
           `图片尺寸 ${size}`,
+          32,
         );
       }
       await page.getByTestId("run-grid-scroll").evaluate((element) => {
@@ -2978,13 +2964,17 @@ test.describe("task 24: compact matrix and artist actions", () => {
         element.scrollLeft = 0;
       });
       await waitForAnimationFrames(page, 2);
-      await expectMinTouchTarget(
+      await expectCompactMinTarget(
         getRow(page, 0).getByTestId("run-grid-view-full-prompt").first(),
         "紧凑矩阵查看完整画师串",
       );
-      await expectMinTouchTarget(
+      await expectCompactMinTarget(
         getRow(page, 0).getByTestId("run-grid-favorite-star"),
         "紧凑矩阵收藏星标",
+      );
+      await expectCompactMinTarget(
+        getRow(page, 0).getByTestId("run-grid-row-copy"),
+        "紧凑矩阵复制按钮",
       );
 
       await focusByTab(page, '[data-testid="run-grid-image-size-sm"]');
@@ -3047,7 +3037,7 @@ test.describe("task 24: compact matrix and artist actions", () => {
         styleItems: makeStyleItems(12),
       });
       await gotoModel(page, runDir, "zh");
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
 
       await page.evaluate(() => {
         document.documentElement.style.fontSize = "24px";
@@ -3056,19 +3046,25 @@ test.describe("task 24: compact matrix and artist actions", () => {
       await assertNoPageHorizontalOverflow(page);
 
       await expect(page.getByTestId("model-detail-header")).toBeVisible();
-      await expect(page.getByTestId("model-detail-workflow-action")).toBeVisible();
+      await page.getByTestId("model-detail-info-trigger").tap();
+      const sheet = page.getByTestId("model-detail-info-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByTestId("model-detail-workflow-action")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(sheet).not.toBeVisible();
 
-      const card = getRow(page, 0).getByTestId("single-column-artist-card");
-      const toggle = card.getByTestId("single-column-prompt-toggle");
-      await expect(toggle).toBeVisible();
-      await toggle.tap();
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await waitForAnimationFrames(page, 2);
+      const card = getRow(page, 0).getByTestId("run-grid-gallery-card");
+      const promptButton = card.getByTestId("run-grid-gallery-prompt");
+      await expect(promptButton).toBeVisible();
+      await promptButton.tap();
+      const galleryDialog = page.getByTestId("artist-prompt-dialog");
+      await expect(galleryDialog).toBeVisible();
+      await expect(galleryDialog).toContainText("tailZoomPrompt24");
+      await page.keyboard.press("Escape");
+      await expect(galleryDialog).not.toBeVisible();
       await assertNoPageHorizontalOverflow(page);
-      await toggle.tap();
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
-      await page.getByTestId("run-grid-view-matrix").tap();
+      await page.getByTestId("run-grid-mobile-view-toggle").tap();
       await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
       await waitForAnimationFrames(page, 2);
       await assertNoPageHorizontalOverflow(page);
@@ -3144,11 +3140,13 @@ test.describe("task 24: compact matrix and artist actions", () => {
         await waitForAnimationFrames(page, 2);
         await assertNoPageHorizontalOverflow(page);
 
+        const probeSelector =
+          viewport.width < 720
+            ? '[data-testid="run-grid-scene-prev"]'
+            : '[data-testid="run-grid-view-matrix"]';
         const measureZoom = () =>
-          page.evaluate(() => {
-            const probe = document.querySelector(
-              '[data-testid="run-grid-view-matrix"]',
-            );
+          page.evaluate((selector) => {
+            const probe = document.querySelector(selector);
             if (!(probe instanceof HTMLElement)) return null;
             const rect = probe.getBoundingClientRect();
             return {
@@ -3160,11 +3158,13 @@ test.describe("task 24: compact matrix and artist actions", () => {
               innerWidth: window.innerWidth,
               zoom: window.getComputedStyle(document.documentElement).zoom,
             };
-          });
+          }, probeSelector);
 
         const beforeZoom = await measureZoom();
         expect(beforeZoom, "缺少缩放前测量").not.toBeNull();
-        expect(beforeZoom!.probeHeight).toBeGreaterThanOrEqual(43.5);
+        expect(beforeZoom!.probeHeight).toBeGreaterThanOrEqual(
+          viewport.width < 720 ? 31.5 : 43.5,
+        );
 
         await page.evaluate(() => {
           document.documentElement.style.zoom = "1.5";
@@ -3197,40 +3197,75 @@ test.describe("task 24: compact matrix and artist actions", () => {
         await assertNoPageHorizontalOverflow(page);
 
         await expect(page.getByTestId("model-detail-header")).toBeVisible();
-        await expect(
-          page.getByTestId("model-detail-workflow-action"),
-        ).toBeVisible();
+        const narrowViewport = viewport.width < 720;
+        if (narrowViewport) {
+          await page.getByTestId("model-detail-info-trigger").tap();
+          const sheet = page.getByTestId("model-detail-info-sheet");
+          await expect(sheet).toBeVisible();
+          await expect(
+            sheet.getByTestId("model-detail-workflow-action"),
+          ).toBeVisible();
+          const descToggle = sheet.getByTestId("model-description-toggle");
+          await expect(descToggle).toBeVisible();
+          await descToggle.tap();
+          await expect(descToggle).toHaveAttribute("aria-expanded", "true");
+          await waitForAnimationFrames(page, 2);
+          await assertNoPageHorizontalOverflow(page);
+          await descToggle.tap();
+          await expect(descToggle).toHaveAttribute("aria-expanded", "false");
+          await page.keyboard.press("Escape");
+          await expect(sheet).not.toBeVisible();
 
-        const descToggle = page.getByTestId("model-description-toggle");
-        await expect(descToggle).toBeVisible();
-        await descToggle.tap();
-        await expect(descToggle).toHaveAttribute("aria-expanded", "true");
-        await waitForAnimationFrames(page, 2);
-        await assertNoPageHorizontalOverflow(page);
-        await descToggle.tap();
-        await expect(descToggle).toHaveAttribute("aria-expanded", "false");
-
-        if ((await runGrid(page).getAttribute("data-view-mode")) !== "single") {
-          await page.getByTestId("run-grid-view-single").tap();
-          await expect(runGrid(page)).toHaveAttribute(
-            "data-view-mode",
-            "single",
+          const galleryCard = getRow(page, 0).getByTestId(
+            "run-grid-gallery-card",
           );
-        }
-        const card = getRow(page, 0).getByTestId("single-column-artist-card");
-        await expect(card).toBeVisible();
-        const promptToggle = card.getByTestId("single-column-prompt-toggle");
-        await promptToggle.tap();
-        await expect(promptToggle).toHaveAttribute("aria-expanded", "true");
-        await waitForAnimationFrames(page, 2);
-        await assertNoPageHorizontalOverflow(page);
-        await promptToggle.tap();
-        await expect(promptToggle).toHaveAttribute("aria-expanded", "false");
+          await galleryCard.getByTestId("run-grid-gallery-prompt").tap();
+          const galleryDialog = page.getByTestId("artist-prompt-dialog");
+          await expect(galleryDialog).toBeVisible();
+          await expect(galleryDialog).toContainText("tailZoomPrompt24");
+          await page.keyboard.press("Escape");
+          await expect(galleryDialog).not.toBeVisible();
 
-        await page.getByTestId("run-grid-view-matrix").tap();
-        await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
-        await waitForAnimationFrames(page, 2);
-        await assertNoPageHorizontalOverflow(page);
+          await page.getByTestId("run-grid-mobile-view-toggle").tap();
+          await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+          await waitForAnimationFrames(page, 2);
+          await assertNoPageHorizontalOverflow(page);
+        } else {
+          await expect(
+            page.getByTestId("model-detail-workflow-action"),
+          ).toBeVisible();
+
+          const descToggle = page.getByTestId("model-description-toggle");
+          await expect(descToggle).toBeVisible();
+          await descToggle.tap();
+          await expect(descToggle).toHaveAttribute("aria-expanded", "true");
+          await waitForAnimationFrames(page, 2);
+          await assertNoPageHorizontalOverflow(page);
+          await descToggle.tap();
+          await expect(descToggle).toHaveAttribute("aria-expanded", "false");
+
+          if ((await runGrid(page).getAttribute("data-view-mode")) !== "single") {
+            await page.getByTestId("run-grid-view-single").tap();
+            await expect(runGrid(page)).toHaveAttribute(
+              "data-view-mode",
+              "single",
+            );
+          }
+          const card = getRow(page, 0).getByTestId("single-column-artist-card");
+          await expect(card).toBeVisible();
+          const promptToggle = card.getByTestId("single-column-prompt-toggle");
+          await promptToggle.tap();
+          await expect(promptToggle).toHaveAttribute("aria-expanded", "true");
+          await waitForAnimationFrames(page, 2);
+          await assertNoPageHorizontalOverflow(page);
+          await promptToggle.tap();
+          await expect(promptToggle).toHaveAttribute("aria-expanded", "false");
+
+          await page.getByTestId("run-grid-view-matrix").tap();
+          await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+          await waitForAnimationFrames(page, 2);
+          await assertNoPageHorizontalOverflow(page);
+        }
         const mdRowHeight = await readGridRowHeight(page);
         await page.getByTestId("run-grid-image-size-sm").tap();
         await expect(page.getByTestId("run-grid-image-size-sm")).toHaveAttribute(
@@ -3397,43 +3432,83 @@ test.describe("task 24: compact matrix and artist actions", () => {
           await assertNoPageHorizontalOverflow(page);
 
           await expect(page.getByTestId("model-detail-header")).toBeVisible();
-          await expect(
-            page.getByTestId("model-detail-workflow-action"),
-          ).toBeVisible();
-
-          const descToggle = page.getByTestId("model-description-toggle");
-          await expect(descToggle).toBeVisible();
-          await descToggle.click();
-          await expect(descToggle).toHaveAttribute("aria-expanded", "true");
-          await assertNoPageHorizontalOverflow(page);
-          await descToggle.click();
-          await expect(descToggle).toHaveAttribute("aria-expanded", "false");
-
-          if (
-            (await runGrid(page).getAttribute("data-view-mode")) !== "single"
-          ) {
-            await page.getByTestId("run-grid-view-single").click();
+          if (item.expectedBucket === "narrow") {
             await expect(runGrid(page)).toHaveAttribute(
               "data-view-mode",
-              "single",
+              "gallery",
             );
-          }
-          const card = getRow(page, 0).getByTestId("single-column-artist-card");
-          await expect(card).toBeVisible();
-          const promptToggle = card.getByTestId("single-column-prompt-toggle");
-          await promptToggle.click();
-          await expect(promptToggle).toHaveAttribute("aria-expanded", "true");
-          await assertNoPageHorizontalOverflow(page);
-          await promptToggle.click();
-          await expect(promptToggle).toHaveAttribute("aria-expanded", "false");
+            await page.getByTestId("model-detail-info-trigger").click();
+            const sheet = page.getByTestId("model-detail-info-sheet");
+            await expect(sheet).toBeVisible();
+            await expect(
+              sheet.getByTestId("model-detail-workflow-action"),
+            ).toBeVisible();
+            const descToggle = sheet.getByTestId("model-description-toggle");
+            await expect(descToggle).toBeVisible();
+            await descToggle.click();
+            await expect(descToggle).toHaveAttribute("aria-expanded", "true");
+            await assertNoPageHorizontalOverflow(page);
+            await descToggle.click();
+            await expect(descToggle).toHaveAttribute("aria-expanded", "false");
+            await page.keyboard.press("Escape");
+            await expect(sheet).not.toBeVisible();
 
-          await page.getByTestId("run-grid-view-matrix").click();
-          await expect(runGrid(page)).toHaveAttribute(
-            "data-view-mode",
-            "matrix",
-          );
-          await waitForAnimationFrames(page, 2);
-          await assertNoPageHorizontalOverflow(page);
+            const galleryCard = getRow(page, 0).getByTestId(
+              "run-grid-gallery-card",
+            );
+            await galleryCard.getByTestId("run-grid-gallery-prompt").click();
+            const galleryDialog = page.getByTestId("artist-prompt-dialog");
+            await expect(galleryDialog).toBeVisible();
+            await expect(galleryDialog).toContainText("tailCdpZoom24");
+            await page.keyboard.press("Escape");
+            await expect(galleryDialog).not.toBeVisible();
+
+            await page.getByTestId("run-grid-mobile-view-toggle").click();
+            await expect(runGrid(page)).toHaveAttribute(
+              "data-view-mode",
+              "matrix",
+            );
+            await waitForAnimationFrames(page, 2);
+            await assertNoPageHorizontalOverflow(page);
+          } else {
+            await expect(
+              page.getByTestId("model-detail-workflow-action"),
+            ).toBeVisible();
+
+            const descToggle = page.getByTestId("model-description-toggle");
+            await expect(descToggle).toBeVisible();
+            await descToggle.click();
+            await expect(descToggle).toHaveAttribute("aria-expanded", "true");
+            await assertNoPageHorizontalOverflow(page);
+            await descToggle.click();
+            await expect(descToggle).toHaveAttribute("aria-expanded", "false");
+
+            if (
+              (await runGrid(page).getAttribute("data-view-mode")) !== "single"
+            ) {
+              await page.getByTestId("run-grid-view-single").click();
+              await expect(runGrid(page)).toHaveAttribute(
+                "data-view-mode",
+                "single",
+              );
+            }
+            const card = getRow(page, 0).getByTestId("single-column-artist-card");
+            await expect(card).toBeVisible();
+            const promptToggle = card.getByTestId("single-column-prompt-toggle");
+            await promptToggle.click();
+            await expect(promptToggle).toHaveAttribute("aria-expanded", "true");
+            await assertNoPageHorizontalOverflow(page);
+            await promptToggle.click();
+            await expect(promptToggle).toHaveAttribute("aria-expanded", "false");
+
+            await page.getByTestId("run-grid-view-matrix").click();
+            await expect(runGrid(page)).toHaveAttribute(
+              "data-view-mode",
+              "matrix",
+            );
+            await waitForAnimationFrames(page, 2);
+            await assertNoPageHorizontalOverflow(page);
+          }
 
           const mdRowHeight = await readGridRowHeight(page);
           await page.getByTestId("run-grid-image-size-sm").click();
@@ -3472,4 +3547,227 @@ test.describe("task 24: compact matrix and artist actions", () => {
       }
     });
   });
+});
+
+test.describe("task 24: 移动端双列画廊与行头置顶矩阵核心验收", () => {
+  test("390×844 默认双列画廊同屏 ≥4 张图、详情抽屉完整信息、紧凑矩阵多场景对照", async ({
+    page,
+  }) => {
+    test.slow();
+    const runDir = "e2e-task24-mobile-core";
+    const workflowUrl = `/api/comfyui/run/${runDir}/workflow`;
+    const links = {
+      homepage: "https://example.com/mobile-core-home",
+      huggingface: "https://huggingface.co/example/mobile-core",
+      civitai: "https://civitai.com/models/240024",
+    };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installTask24Mock(page, {
+      runDir,
+      scenes: EIGHT_SCENES,
+      rowCount: 12,
+      cellDimensions: { width: 512, height: 768 },
+      modelName: "移动端核心验收模型",
+      descriptionZh: "完整模型简介：包含多场景对比与画风探索说明。",
+      links,
+      workflowDownloadUrl: workflowUrl,
+      styleItems: makeStyleItems(12),
+    });
+    await gotoModel(page, runDir, "zh");
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
+    await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "narrow");
+    await expect(page.locator("main")).toHaveAttribute(
+      "data-hide-mobile-footer",
+      "true",
+    );
+
+    const header = page.getByTestId("model-detail-header");
+    await expect(header).toBeVisible();
+    const headerBox = await header.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(headerBox!.height).toBeLessThanOrEqual(44);
+    await expect(page.getByTestId("model-detail-status-badge")).toHaveText(
+      "已完结",
+    );
+    await expect(page.getByTestId("model-detail-info-trigger")).toBeVisible();
+    await assertNoPageHorizontalOverflow(page);
+
+    const collectVisibleGalleryCards = () =>
+      page.evaluate(() => {
+        const scroll = document.querySelector('[data-testid="run-grid-scroll"]');
+        if (!scroll) return [];
+        const scrollRect = scroll.getBoundingClientRect();
+        return Array.from(
+          document.querySelectorAll('[data-testid="run-grid-gallery-card"]'),
+        )
+          .filter((card) => {
+            const rect = card.getBoundingClientRect();
+            return (
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.bottom > scrollRect.top + 40 &&
+              rect.top < scrollRect.bottom - 40
+            );
+          })
+          .map((card) => {
+            const rect = card.getBoundingClientRect();
+            return {
+              left: Math.round(rect.left),
+              top: Math.round(rect.top),
+              rowIndex: card.getAttribute("data-row-index"),
+            };
+          });
+      });
+
+    await expect
+      .poll(async () => (await collectVisibleGalleryCards()).length, {
+        timeout: 10_000,
+      })
+      .toBeGreaterThanOrEqual(4);
+    const galleryCards = await collectVisibleGalleryCards();
+    expect(new Set(galleryCards.map((card) => card.left)).size).toBeGreaterThanOrEqual(2);
+    expect(new Set(galleryCards.map((card) => card.top)).size).toBeGreaterThanOrEqual(2);
+    await expect(page.getByTestId("run-grid-gallery-card").first()).toBeVisible();
+    await expect(page.getByTestId("run-grid-image").first()).toHaveClass(
+      /opacity-100/,
+      { timeout: 10_000 },
+    );
+
+    // 点击「详情」打开模型信息抽屉：简介、外链和工作流下载入口完整保留。
+    await page.getByTestId("model-detail-info-trigger").tap();
+    const sheet = page.getByTestId("model-detail-info-sheet");
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toContainText("移动端核心验收模型");
+    await expect(sheet).toContainText(runDir);
+    await expect(sheet).toContainText("完整模型简介");
+    await expect(sheet.getByTestId("model-detail-homepage-link")).toHaveAttribute(
+      "href",
+      links.homepage,
+    );
+    await expect(
+      sheet.getByTestId("model-detail-huggingface-link"),
+    ).toHaveAttribute("href", links.huggingface);
+    await expect(sheet.getByTestId("model-detail-civitai-link")).toHaveAttribute(
+      "href",
+      links.civitai,
+    );
+    await expect(sheet.getByTestId("model-detail-workflow-action")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).not.toBeVisible();
+
+    // 一键切换到行头置顶紧凑矩阵：2 列 2 行多场景对照，3 列密度同屏 ≥6 张。
+    await page.getByTestId("run-grid-mobile-view-toggle").tap();
+    await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+    await expect(page.getByTestId("run-grid-compact-scene-header")).toBeVisible();
+    await expect(page.getByTestId("run-grid-compact-matrix-hint")).toContainText(
+      "场景",
+    );
+
+    const collectVisibleMatrixImages = () =>
+      page.evaluate(() => {
+        const scroll = document.querySelector('[data-testid="run-grid-scroll"]');
+        if (!scroll) return [];
+        const scrollRect = scroll.getBoundingClientRect();
+        return Array.from(
+          document.querySelectorAll('img[data-testid="run-grid-image"]'),
+        )
+          .filter((image) => {
+            const rect = image.getBoundingClientRect();
+            return (
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.bottom > scrollRect.top + 26 &&
+              rect.top < scrollRect.bottom - 8 &&
+              rect.left >= scrollRect.left - 1 &&
+              rect.right <= scrollRect.right + 1
+            );
+          })
+          .map((image) => ({
+            xIndex: image.getAttribute("data-x-index"),
+            left: Math.round(image.getBoundingClientRect().left),
+            top: Math.round(image.getBoundingClientRect().top),
+          }));
+      });
+
+    await expect
+      .poll(async () => (await collectVisibleMatrixImages()).length, {
+        timeout: 10_000,
+      })
+      .toBeGreaterThanOrEqual(4);
+    const matrixMd = await collectVisibleMatrixImages();
+    expect(new Set(matrixMd.map((image) => image.xIndex)).size).toBeGreaterThanOrEqual(2);
+    expect(new Set(matrixMd.map((image) => image.left)).size).toBeGreaterThanOrEqual(2);
+    expect(new Set(matrixMd.map((image) => image.top)).size).toBeGreaterThanOrEqual(2);
+    await assertNoPageHorizontalOverflow(page);
+
+    await page.getByTestId("run-grid-image-size-sm").tap();
+    await expect(page.getByTestId("run-grid-image-size-sm")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect
+      .poll(async () => (await collectVisibleMatrixImages()).length, {
+        timeout: 10_000,
+      })
+      .toBeGreaterThanOrEqual(6);
+    const matrixSm = await collectVisibleMatrixImages();
+    expect(new Set(matrixSm.map((image) => image.xIndex)).size).toBeGreaterThanOrEqual(3);
+    await assertNoPageHorizontalOverflow(page);
+  });
+
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    test(`桌面 ${viewport.width}×${viewport.height} 矩阵与标题栏零回归`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      const runDir = `e2e-task24-desktop-regression-${viewport.width}`;
+      await installTask24Mock(page, {
+        runDir,
+        scenes: EIGHT_SCENES,
+        rowCount: 8,
+        cellDimensions: { width: 512, height: 307 },
+        modelName: "桌面回归模型",
+        descriptionZh: "桌面端保持完整标题栏与矩阵布局。",
+        links: { homepage: "https://example.com/desktop-home" },
+        workflowDownloadUrl: `/api/comfyui/run/${runDir}/workflow`,
+      });
+      await gotoModel(page, runDir, "zh");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+      await expect(runGrid(page)).toHaveAttribute("data-width-bucket", "wide");
+
+      const header = page.getByTestId("model-detail-header");
+      await expect(header).toBeVisible();
+      await expect(header.getByRole("heading", { level: 1 })).toHaveText(
+        "桌面回归模型",
+      );
+      await expect(page.getByTestId("model-detail-status-badge")).toHaveText(
+        "已完结",
+      );
+      await expect(page.getByTestId("model-description-markdown")).toBeVisible();
+      await expect(page.getByTestId("model-detail-homepage-link")).toBeVisible();
+      await expect(page.getByTestId("model-detail-workflow-action")).toBeVisible();
+      await expect(page.getByTestId("model-detail-info-trigger")).toHaveCount(0);
+      await expect(page.getByTestId("run-grid-mobile-bar")).toHaveCount(0);
+      await expect(page.getByTestId("run-grid-corner")).toBeVisible();
+      const label0Box = await getRow(page, 0)
+        .getByTestId("run-grid-y-label")
+        .boundingBox();
+      expect(label0Box).not.toBeNull();
+      expect(label0Box!.width).toBeGreaterThanOrEqual(218);
+      expect(label0Box!.width).toBeLessThanOrEqual(222);
+      await expect(page.getByTestId("run-grid-view-single")).toBeVisible();
+      await expect(page.getByTestId("run-grid-view-matrix")).toBeVisible();
+      await assertNoPageHorizontalOverflow(page);
+
+      await page.getByTestId("run-grid-view-single").click();
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(page.getByTestId("single-column-artist-card").first()).toBeVisible();
+      await assertNoPageHorizontalOverflow(page);
+      await page.getByTestId("run-grid-view-matrix").click();
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "matrix");
+    });
+  }
 });

@@ -21,14 +21,16 @@ import {
   getPreferredAspectRatioFromCache,
   getXLabel,
 } from "./virtual-grid-utils";
+import {
+  calculateCompactMatrixMetrics,
+  calculateGalleryCardMetrics,
+} from "./mobile-gallery-layout";
 
 const CELL_MIN_WIDTH = 184;
 const CELL_MAX_WIDTH = 400;
 const LEFT_COLUMN_WIDTH = 220;
 const COMPACT_LEFT_COLUMN_WIDTH = 96;
 const CELL_PADDING_PX = 8;
-// 紧凑矩阵左列固定控件：py-1(8) + 44px 星标 + gap-1(4) + 44px 查看按钮 + 4px 焦点环余量。
-const COMPACT_MATRIX_MIN_ROW_HEIGHT = 104;
 
 // 单列视图常量：卡片最大宽 560 含边框与 p-2，左右各留 8px 外边距（px-2）。
 const SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH = 374;
@@ -53,7 +55,8 @@ export {
   COMPACT_LEFT_COLUMN_WIDTH,
 };
 
-export type VirtualGridViewMode = "single" | "matrix";
+// "gallery" 仅用于窄屏双列画廊；桌面宽屏保留 "single" / "matrix" 两种模式。
+export type VirtualGridViewMode = "single" | "gallery" | "matrix";
 export type MatrixImageSize = "sm" | "md" | "lg";
 
 type UseVirtualGridLayoutOptions = {
@@ -237,6 +240,26 @@ export function useVirtualGridLayout({
     return 1;
   }, [rowCacheVersion, blurhashMap, rowCacheRef]);
 
+  const galleryMetrics = useMemo(
+    () =>
+      calculateGalleryCardMetrics(
+        scrollViewportWidth ?? SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH,
+        preferredAspectRatio,
+      ),
+    [preferredAspectRatio, scrollViewportWidth],
+  );
+
+  const compactMatrixMetrics = useMemo(
+    () =>
+      calculateCompactMatrixMetrics({
+        viewportWidth:
+          scrollViewportWidth ?? SINGLE_VIEW_FALLBACK_VIEWPORT_WIDTH,
+        preferredAspectRatio,
+        imageSize: matrixImageSize,
+      }),
+    [matrixImageSize, preferredAspectRatio, scrollViewportWidth],
+  );
+
   const leftColumnWidth = isCompactMatrix
     ? COMPACT_LEFT_COLUMN_WIDTH
     : LEFT_COLUMN_WIDTH;
@@ -259,7 +282,7 @@ export function useVirtualGridLayout({
     );
   }, [scrollViewportWidth, xHeaders.length, leftColumnWidth]);
 
-  const cellWidth = useMemo(() => {
+  const desktopCellWidth = useMemo(() => {
     if (matrixImageSize === "sm") {
       return Math.min(280, Math.max(120, Math.round(baseCellWidth * 0.7)));
     }
@@ -269,30 +292,52 @@ export function useVirtualGridLayout({
     return baseCellWidth;
   }, [baseCellWidth, matrixImageSize]);
 
+  // 窄屏行头置顶矩阵：整行宽度给场景缩略图，按尺寸切换 3 列 / 2 列 / 约 1.4 列。
+  const cellWidth = isCompactMatrix
+    ? compactMatrixMetrics.columnWidth
+    : desktopCellWidth;
+
   const matrixPreviewHeight = useMemo(() => {
+    if (isCompactMatrix) {
+      return compactMatrixMetrics.previewHeight;
+    }
     const innerWidth = Math.max(1, cellWidth - CELL_PADDING_PX * 2);
     return Math.max(32, Math.round(innerWidth * preferredAspectRatio));
-  }, [cellWidth, preferredAspectRatio]);
+  }, [
+    cellWidth,
+    compactMatrixMetrics.previewHeight,
+    isCompactMatrix,
+    preferredAspectRatio,
+  ]);
 
   const matrixRowHeight = useMemo(() => {
-    const contentHeight = CELL_PADDING_PX * 2 + matrixPreviewHeight;
-    return isCompactMatrix
-      ? Math.max(contentHeight, COMPACT_MATRIX_MIN_ROW_HEIGHT)
-      : contentHeight;
-  }, [isCompactMatrix, matrixPreviewHeight]);
+    if (isCompactMatrix) {
+      return compactMatrixMetrics.rowHeight;
+    }
+    return CELL_PADDING_PX * 2 + matrixPreviewHeight;
+  }, [
+    compactMatrixMetrics.rowHeight,
+    isCompactMatrix,
+    matrixPreviewHeight,
+  ]);
 
-  const gridTemplateColumns = useMemo(
-    () =>
-      xHeaders.length > 0
-        ? `${leftColumnWidth}px repeat(${xHeaders.length}, ${cellWidth}px)`
-        : `${leftColumnWidth}px`,
-    [cellWidth, leftColumnWidth, xHeaders.length],
-  );
+  const gridTemplateColumns = useMemo(() => {
+    if (isCompactMatrix) {
+      return xHeaders.length > 0
+        ? `repeat(${xHeaders.length}, ${cellWidth}px)`
+        : "";
+    }
+    return xHeaders.length > 0
+      ? `${leftColumnWidth}px repeat(${xHeaders.length}, ${cellWidth}px)`
+      : `${leftColumnWidth}px`;
+  }, [cellWidth, isCompactMatrix, leftColumnWidth, xHeaders.length]);
 
-  const matrixGridMinWidth =
-    leftColumnWidth + xHeaders.length * cellWidth;
+  const matrixGridMinWidth = isCompactMatrix
+    ? xHeaders.length * cellWidth
+    : leftColumnWidth + xHeaders.length * cellWidth;
 
   const isSingleView = viewMode === "single";
+  const isGalleryView = viewMode === "gallery";
 
   const singleImageWidth = useMemo(() => {
     const availableWidth =
@@ -331,9 +376,18 @@ export function useVirtualGridLayout({
     );
   }, [singlePreviewHeight, singlePromptHeight]);
 
-  const previewHeight = isSingleView ? singlePreviewHeight : matrixPreviewHeight;
-  const rowHeight = isSingleView ? singleRowHeight : matrixRowHeight;
-  const gridMinWidth = isSingleView ? 0 : matrixGridMinWidth;
+  const previewHeight = isGalleryView
+    ? galleryMetrics.previewHeight
+    : isSingleView
+      ? singlePreviewHeight
+      : matrixPreviewHeight;
+  const rowHeight = isGalleryView
+    ? galleryMetrics.rowHeight
+    : isSingleView
+      ? singleRowHeight
+      : matrixRowHeight;
+  const gridMinWidth =
+    isSingleView || isGalleryView ? 0 : matrixGridMinWidth;
 
   return {
     scrollViewportWidth,
@@ -346,5 +400,7 @@ export function useVirtualGridLayout({
     gridTemplateColumns,
     gridMinWidth,
     singlePromptHeight,
+    galleryCardWidth: galleryMetrics.cardWidth,
+    compactMatrixMetrics,
   } as const;
 }

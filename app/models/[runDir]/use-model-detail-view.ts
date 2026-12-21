@@ -15,15 +15,19 @@ export const MODEL_DETAIL_VIEW_PREFS_STORAGE_KEY =
   "sd-style-lab:model-detail-view:v1";
 
 /**
- * 容器内容宽度（px）断点：< 720 视为窄屏单列，>= 720 视为宽屏矩阵。
- * 768px 平板竖屏扣除 <main class="p-2"> 左右各 8px 后仍为 752px，落在宽屏桶。
+ * 容器内容宽度（px）断点：< 720 视为窄屏（默认双列画廊），>= 720 视为宽屏矩阵。
+ * 768px 平板竖屏扣除 <main class="md:p-2"> 左右各 8px 后仍为 752px，落在宽屏桶。
  */
 export const MODEL_DETAIL_CONTAINER_BREAKPOINT = 720;
 
 export const GRID_TOOLS_LEGACY_STORAGE_KEY = "sd-style-lab:grid-tools-open";
 
 export type ContainerWidthBucket = "narrow" | "wide";
-export type ModelDetailViewMode = "single" | "matrix";
+/**
+ * - narrow 桶：gallery（双列画廊，默认）| matrix（行头置顶紧凑矩阵）
+ * - wide 桶：single（桌面单列，兼容旧偏好）| matrix（桌面矩阵，默认）
+ */
+export type ModelDetailViewMode = "single" | "gallery" | "matrix";
 
 export type WidthBucketChangeInfo = {
   prevBucket: ContainerWidthBucket;
@@ -46,7 +50,22 @@ const useIsomorphicLayoutEffect =
   typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 function isViewMode(value: unknown): value is ModelDetailViewMode {
-  return value === "single" || value === "matrix";
+  return value === "single" || value === "gallery" || value === "matrix";
+}
+
+/**
+ * 按容器宽度桶规范化视图模式：
+ * - narrow：旧偏好 single 平滑迁移为 gallery；
+ * - wide：桌面保留 single / matrix 两种模式，gallery 回退为 single 以保持桌面零回归。
+ */
+export function normalizeViewModeForBucket(
+  mode: ModelDetailViewMode,
+  bucket: ContainerWidthBucket,
+): ModelDetailViewMode {
+  if (bucket === "narrow") {
+    return mode === "single" ? "gallery" : mode;
+  }
+  return mode === "gallery" ? "single" : mode;
 }
 
 export function classifyContainerWidth(width: number): ContainerWidthBucket {
@@ -56,7 +75,18 @@ export function classifyContainerWidth(width: number): ContainerWidthBucket {
 export function getDefaultViewModeForBucket(
   bucket: ContainerWidthBucket
 ): ModelDetailViewMode {
-  return bucket === "narrow" ? "single" : "matrix";
+  return bucket === "narrow" ? "gallery" : "matrix";
+}
+
+export function resolveStoredViewModeForBucket(
+  prefs: StoredModelDetailViewPrefs,
+  bucket: ContainerWidthBucket,
+): ModelDetailViewMode {
+  const stored = prefs[bucket];
+  if (stored) {
+    return normalizeViewModeForBucket(stored, bucket);
+  }
+  return getDefaultViewModeForBucket(bucket);
 }
 
 export function readStoredModelDetailViewPrefs(): StoredModelDetailViewPrefs {
@@ -74,8 +104,12 @@ export function readStoredModelDetailViewPrefs(): StoredModelDetailViewPrefs {
     }
     const record = parsed as Record<string, unknown>;
     const prefs: StoredModelDetailViewPrefs = { version: 1 };
-    if (isViewMode(record.narrow)) prefs.narrow = record.narrow;
-    if (isViewMode(record.wide)) prefs.wide = record.wide;
+    if (isViewMode(record.narrow)) {
+      prefs.narrow = normalizeViewModeForBucket(record.narrow, "narrow");
+    }
+    if (isViewMode(record.wide)) {
+      prefs.wide = normalizeViewModeForBucket(record.wide, "wide");
+    }
     if (typeof record.narrowToolsOpen === "boolean") {
       prefs.narrowToolsOpen = record.narrowToolsOpen;
     }
@@ -158,6 +192,8 @@ export type ModelDetailBrowseSnapshot = {
   lineNumber: number | null;
   activeXIndex: number;
   viewMode: ModelDetailViewMode;
+  /** 捕获快照时的容器宽度桶；跨桶旋转不覆盖目标桶的独立视图偏好。 */
+  widthBucket?: ContainerWidthBucket;
   scrollLeft: number;
 };
 
@@ -210,8 +246,10 @@ export function useModelDetailViewController({
   const widthBucket: ContainerWidthBucket =
     containerWidth !== null ? classifyContainerWidth(containerWidth) : "wide";
   const isNarrow = widthBucket === "narrow";
-  const viewMode: ModelDetailViewMode =
-    prefs[widthBucket] ?? getDefaultViewModeForBucket(widthBucket);
+  const viewMode: ModelDetailViewMode = resolveStoredViewModeForBucket(
+    prefs,
+    widthBucket,
+  );
 
   const hydratedRef = useRef(hydrated);
   const containerWidthRef = useRef<number | null>(containerWidth);
@@ -251,9 +289,10 @@ export function useModelDetailViewController({
       if (nextBucket !== widthBucketRef.current) {
         const prevBucket = widthBucketRef.current;
         const prevMode = viewModeRef.current;
-        const nextMode =
-          prefsRef.current[nextBucket] ??
-          getDefaultViewModeForBucket(nextBucket);
+        const nextMode = resolveStoredViewModeForBucket(
+          prefsRef.current,
+          nextBucket,
+        );
         const nextToolsOpen =
           nextBucket === "narrow"
             ? (prefsRef.current.narrowToolsOpen ?? false)
@@ -305,10 +344,11 @@ export function useModelDetailViewController({
 
   const setViewMode = useCallback(
     (mode: ModelDetailViewMode) => {
+      const normalizedMode = normalizeViewModeForBucket(mode, widthBucket);
       const next: StoredModelDetailViewPrefs = {
         ...prefsRef.current,
         version: 1,
-        [widthBucket]: mode,
+        [widthBucket]: normalizedMode,
       };
       prefsRef.current = next;
       setPrefs(next);

@@ -48,8 +48,16 @@ import {
   type ArtistPromptDialogTarget,
 } from "./artist-prompt-dialog";
 import { copyTextToClipboard } from "./clipboard-utils";
+import { MobileGalleryCard } from "./mobile-gallery-card";
 import { SingleColumnArtistCard } from "./single-column-artist-card";
 import { VirtualGridPreviewCell } from "./virtual-grid-preview-cell";
+import {
+  expandVirtualRowIndexesToYIndexes,
+  getListIndexesForVirtualRow,
+  getVirtualRowCount,
+  getVirtualRowIndexForListIndex,
+  isGalleryViewMode,
+} from "./mobile-gallery-layout";
 import {
   VirtualGridRowLabel,
   resolveLegacyRowLabel,
@@ -705,9 +713,15 @@ function VirtualGridContent({
     setScrollViewportWidthImmediateRef.current = setScrollViewportWidthImmediate;
   }, [setScrollViewportWidthImmediate]);
 
+  const isGalleryMode = isGalleryViewMode(viewMode);
+  const virtualRowCount = getVirtualRowCount(
+    grid.y_indexes.length,
+    viewMode,
+  );
+
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
-    count: grid.y_indexes.length,
+    count: virtualRowCount,
     getScrollElement: () => scrollElementRef.current,
     estimateSize: () => rowHeight,
     overscan: ROW_PREFETCH_WINDOW,
@@ -794,9 +808,14 @@ function VirtualGridContent({
           }
 
           rowVirtualizer.measure();
+          const targetVirtualRowIndex = getVirtualRowIndexForListIndex(
+            target.listIndex,
+            viewMode,
+          );
           const rawTargetOffset = Math.max(
             0,
-            target.listIndex * rowHeight + target.rowOffsetRatio * rowHeight,
+            targetVirtualRowIndex * rowHeight +
+              target.rowOffsetRatio * rowHeight,
           );
           const currentMaxOffset = Math.max(
             0,
@@ -804,7 +823,7 @@ function VirtualGridContent({
           );
           const expectedMaxOffset = Math.max(
             0,
-            grid.y_indexes.length * rowHeight - element.clientHeight,
+            virtualRowCount * rowHeight - element.clientHeight,
           );
           const isWaitingForDomScrollRange =
             rawTargetOffset <= expectedMaxOffset + SCROLL_OFFSET_EPSILON &&
@@ -854,9 +873,13 @@ function VirtualGridContent({
       if (previousRowHeight !== rowHeight) {
         rowVirtualizer.measure();
         const element = scrollElementRef.current;
+        const pendingVirtualRowIndex = getVirtualRowIndexForListIndex(
+          pendingNavigation.listIndex,
+          viewMode,
+        );
         const rawTargetOffset = Math.max(
           0,
-          pendingNavigation.listIndex * rowHeight +
+          pendingVirtualRowIndex * rowHeight +
             pendingNavigation.rowOffsetRatio * rowHeight,
         );
         if (element) {
@@ -866,7 +889,7 @@ function VirtualGridContent({
           );
           const expectedMaxOffset = Math.max(
             0,
-            grid.y_indexes.length * rowHeight - element.clientHeight,
+            virtualRowCount * rowHeight - element.clientHeight,
           );
           const effectiveMaxOffset = Math.max(
             currentMaxOffset,
@@ -896,6 +919,7 @@ function VirtualGridContent({
         scrollElement.scrollTop,
         grid.y_indexes,
         previousRowHeight,
+        viewMode,
       );
       if (anchor) {
         const token = restoreSessionTokenRef.current + 1;
@@ -913,6 +937,8 @@ function VirtualGridContent({
     rowVirtualizer,
     runDir,
     scrollElementRef,
+    viewMode,
+    virtualRowCount,
   ]);
 
   // 在 useVirtualGridScroll 的首次深链恢复（layout effect）之前挂上最新入口，
@@ -929,6 +955,7 @@ function VirtualGridContent({
       rowHeight,
       runDir,
       scrollViewportWidth,
+      viewMode,
       suppressPersistRef: suppressScrollAnchorPersistRef,
       onHashLineNavigate: (lineNumber, isInitial) => {
         void isInitial;
@@ -1336,14 +1363,20 @@ function VirtualGridContent({
         const firstVisibleRow = visibleItems[0]?.index ?? 0;
         const lastVisibleRow =
           visibleItems[visibleItems.length - 1]?.index ?? 0;
+        const firstVisibleListIndex = isGalleryMode
+          ? firstVisibleRow * 2
+          : firstVisibleRow;
+        const lastVisibleListIndex = isGalleryMode
+          ? lastVisibleRow * 2 + 1
+          : lastVisibleRow;
         if (delta > 0) {
           const target = searchMatches.find(
-            (m) => m.rowIndex >= firstVisibleRow,
+            (m) => m.rowIndex >= firstVisibleListIndex,
           );
           nextIndex = target ? searchMatches.indexOf(target) : 0;
         } else {
           const target = searchMatches.findLast(
-            (m) => m.rowIndex <= lastVisibleRow,
+            (m) => m.rowIndex <= lastVisibleListIndex,
           );
           nextIndex = target
             ? searchMatches.indexOf(target)
@@ -1364,7 +1397,13 @@ function VirtualGridContent({
         });
       }
     },
-    [activeMatchIndex, navigateToLine, rowVirtualizer, searchMatches],
+    [
+      activeMatchIndex,
+      isGalleryMode,
+      navigateToLine,
+      rowVirtualizer,
+      searchMatches,
+    ],
   );
 
   const handleSelectSearchResult = useCallback(
@@ -1429,7 +1468,7 @@ function VirtualGridContent({
   // 保证锚点恢复/深链定位时的 DOM 滚动范围足够，不被旧估算高度截断。
   const scrollContentHeight = Math.max(
     rowVirtualizer.getTotalSize(),
-    grid.y_indexes.length * rowHeight,
+    virtualRowCount * rowHeight,
   );
   // DOM 始终按 virtualRows 自然顺序渲染；视口外 overscan 缓冲行用 inert 排除
   // 出 Tab/焦点顺序，避免把视口拉回缓冲行并触发额外行请求。视口上方的
@@ -1457,7 +1496,12 @@ function VirtualGridContent({
           rowOffsetRatio: pendingNavigation.rowOffsetRatio,
         }
       : (pendingRestore?.anchor ??
-        buildScrollAnchor(scrollElement.scrollTop, grid.y_indexes, rowHeight));
+        buildScrollAnchor(
+          scrollElement.scrollTop,
+          grid.y_indexes,
+          rowHeight,
+          viewMode,
+        ));
     if (!anchor) {
       return;
     }
@@ -1470,7 +1514,7 @@ function VirtualGridContent({
     // 即使布局变化没有改变 rowHeight（单列模式或矩阵列宽被 clamp），
     // 也要驱动恢复 effect 重跑以释放持久化抑制。
     setRestoreRevision((value) => value + 1);
-  }, [grid.y_indexes, rowHeight]);
+  }, [grid.y_indexes, rowHeight, viewMode]);
 
   useEffect(() => {
     scrollAnchorCaptureRef.current = captureScrollAnchorForLayoutChange;
@@ -1648,6 +1692,7 @@ function VirtualGridContent({
         restoreAnchor,
         grid.y_indexes,
         rowHeight,
+        viewMode,
       );
       if (rawTargetOffset === null) {
         pendingRestoreRef.current = null;
@@ -1662,7 +1707,7 @@ function VirtualGridContent({
       );
       const expectedMaxOffset = Math.max(
         0,
-        grid.y_indexes.length * rowHeight - scrollElement.clientHeight,
+        virtualRowCount * rowHeight - scrollElement.clientHeight,
       );
       const isWaitingForDomScrollRange =
         rawTargetOffset <= expectedMaxOffset + SCROLL_OFFSET_EPSILON &&
@@ -1727,6 +1772,7 @@ function VirtualGridContent({
     rowVirtualizer,
     scrollViewportWidth,
     viewMode,
+    virtualRowCount,
     widthBucket,
   ]);
 
@@ -1743,14 +1789,20 @@ function VirtualGridContent({
 
     if (clientHeight <= 0) {
       for (const virtualRow of currentVirtualRows) {
-        const yIndex = yIndexes[virtualRow.index];
-        if (typeof yIndex === "number") visibleYIndexes.push(yIndex);
+        visibleYIndexes.push(
+          ...expandVirtualRowIndexesToYIndexes(
+            yIndexes,
+            [virtualRow.index],
+            viewMode,
+          ),
+        );
       }
       if (visibleYIndexes.length === 0) {
         // 尚未测量到视口高度时只以首行作为可视行；邻接预取由
         // planViewportRowRequests 按 ROW_PREFETCH_WINDOW 统一补足。
-        const firstYIndex = yIndexes[0];
-        if (typeof firstYIndex === "number") visibleYIndexes.push(firstYIndex);
+        visibleYIndexes.push(
+          ...expandVirtualRowIndexesToYIndexes(yIndexes, [0], viewMode),
+        );
       }
     } else {
       const viewportEnd = scrollTop + clientHeight;
@@ -1758,8 +1810,13 @@ function VirtualGridContent({
         const rowStart = virtualRow.start;
         const rowEnd = rowStart + virtualRow.size;
         if (rowEnd <= scrollTop || rowStart >= viewportEnd) continue;
-        const yIndex = yIndexes[virtualRow.index];
-        if (typeof yIndex === "number") visibleYIndexes.push(yIndex);
+        visibleYIndexes.push(
+          ...expandVirtualRowIndexesToYIndexes(
+            yIndexes,
+            [virtualRow.index],
+            viewMode,
+          ),
+        );
       }
     }
 
@@ -1800,6 +1857,7 @@ function VirtualGridContent({
     scrollElementRef,
     scrollViewportWidth,
     syncViewportRows,
+    viewMode,
     viewerCoord?.yIndex,
     virtualRowRangeKey,
   ]);
@@ -1926,8 +1984,8 @@ function VirtualGridContent({
 
   const handleToggleColumn = useCallback(
     (columnIndex: number) => {
-      // 单列模式下 X 列显隐不影响当前布局，不建立无意义的恢复会话
-      if (viewMode !== "single") {
+      // 单列/双列画廊模式下 X 列显隐不影响当前布局，不建立无意义的恢复会话
+      if (viewMode === "matrix") {
         captureScrollAnchorForLayoutChange();
       }
       toggleColumn(columnIndex);
@@ -1936,14 +1994,14 @@ function VirtualGridContent({
   );
 
   const handleShowAllColumns = useCallback(() => {
-    if (viewMode !== "single") {
+    if (viewMode === "matrix") {
       captureScrollAnchorForLayoutChange();
     }
     showAll();
   }, [captureScrollAnchorForLayoutChange, showAll, viewMode]);
 
   const handleHideAllColumns = useCallback(() => {
-    if (viewMode !== "single") {
+    if (viewMode === "matrix") {
       captureScrollAnchorForLayoutChange();
     }
     hideAll();
@@ -1969,6 +2027,7 @@ function VirtualGridContent({
         scrollElement.scrollTop,
         grid.y_indexes,
         rowHeight,
+        viewMode,
       );
     }
     const yIndex = pendingNavigation?.yIndex ?? anchor?.yIndex ?? null;
@@ -1983,10 +2042,11 @@ function VirtualGridContent({
       lineNumber,
       activeXIndex,
       viewMode,
+      widthBucket,
       scrollLeft:
         pendingNavigation?.scrollLeft ?? scrollElement?.scrollLeft ?? 0,
     };
-  }, [activeXIndex, grid.y_indexes, rowHeight, viewMode]);
+  }, [activeXIndex, grid.y_indexes, rowHeight, viewMode, widthBucket]);
 
   const restoreSnapshot = useCallback(
     (
@@ -1997,7 +2057,11 @@ function VirtualGridContent({
         focusHandle?: FocusOriginHandle | null;
       },
     ) => {
-      if (snapshot.viewMode !== viewMode) {
+      if (
+        snapshot.viewMode !== viewMode &&
+        (snapshot.widthBucket === undefined ||
+          snapshot.widthBucket === widthBucket)
+      ) {
         setViewMode(snapshot.viewMode);
       }
       if (snapshot.activeXIndex !== activeXIndex || options?.syncUrl) {
@@ -2049,6 +2113,7 @@ function VirtualGridContent({
       setViewMode,
       updateSceneAndUrl,
       viewMode,
+      widthBucket,
     ],
   );
 
@@ -2132,8 +2197,16 @@ function VirtualGridContent({
           `[data-testid="run-grid-preview-open-btn"][data-x-index="${entryCell.xIndex}"]`,
         );
         if (exactButton) return exactButton;
-        return rowElement.querySelector<HTMLButtonElement>(
+        const fallbackPreviewButton = rowElement.querySelector<HTMLButtonElement>(
           '[data-testid="run-grid-preview-open-btn"]',
+        );
+        if (fallbackPreviewButton) return fallbackPreviewButton;
+        // 跨视图模式/旋转后原列按钮可能不在 DOM（例如画廊仅渲染当前场景），
+        // 回退到该行卡片上可聚焦的 Prompt/收藏按钮，避免焦点落回 body。
+        return (
+          rowElement.querySelector<HTMLButtonElement>(
+            '[data-testid="run-grid-gallery-prompt"]',
+          ) ?? rowElement.querySelector<HTMLButtonElement>("button")
         );
       };
 
@@ -2542,7 +2615,7 @@ function VirtualGridContent({
   return (
     <div
       ref={gridContainerRef}
-      className="relative flex h-full min-h-0 min-w-0 max-w-full flex-row overflow-hidden rounded-sm border border-border/40"
+      className="relative flex h-full min-h-0 min-w-0 max-w-full flex-row overflow-hidden rounded-none border-0 md:rounded-sm md:border md:border-border/40"
       data-testid="run-grid"
       data-row-count={grid.y_indexes.length}
       data-row-height={rowHeight}
@@ -2552,6 +2625,8 @@ function VirtualGridContent({
       data-image-size={matrixImageSize}
       data-scene-epoch={sceneEpoch}
       data-prefetch-window={ROW_PREFETCH_WINDOW}
+      data-rows-per-virtual-row={isGalleryMode ? 2 : 1}
+      data-virtual-row-count={virtualRowCount}
     >
       <div
         className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden"
@@ -2562,7 +2637,7 @@ function VirtualGridContent({
             ? t("targetRowHighlighted", { line: highlightedLineNumber })
             : null}
         </div>
-        {isDevEnv ? (
+        {isDevEnv && !isNarrow ? (
           <div
             className="text-muted-foreground min-w-0 border-b bg-muted/30 px-3 py-1 text-[10px] break-words"
             data-testid="run-grid-dev-debug"
@@ -2571,6 +2646,7 @@ function VirtualGridContent({
           </div>
         ) : null}
 
+        {!isNarrow ? (
         <div className="min-w-0 max-w-full shrink-0 border-b border-border/50 bg-background/95 px-2 py-1.5">
           <div className="flex min-w-0 max-w-full flex-wrap items-center justify-between gap-2">
             <div
@@ -2716,13 +2792,153 @@ function VirtualGridContent({
             </div>
           ) : null}
         </div>
+        ) : (
+          <div
+            className="order-1 flex min-h-10 min-w-0 max-w-full shrink-0 items-center gap-1 border-b border-border/50 bg-background/95 px-1.5 py-1"
+            data-testid="run-grid-mobile-toolbar"
+          >
+            {viewMode === "gallery" && allXColumns.length > 0 ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="run-grid-scene-prev"
+                  aria-label={t("prevScene")}
+                  title={t("prevScene")}
+                  disabled={activeXIndex <= 0}
+                  onClick={() => handleSelectScene(activeXIndex - 1)}
+                  className="inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-sm border border-border/50 bg-background text-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <HugeiconsIcon
+                    icon={ArrowLeft01Icon}
+                    strokeWidth={2}
+                    className="size-4"
+                    aria-hidden="true"
+                  />
+                </button>
+                <div
+                  role="group"
+                  aria-label={t("sceneSelectorLabel")}
+                  className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+                >
+                  {allXColumns.map((col) => (
+                    <button
+                      key={col.key}
+                      type="button"
+                      data-testid="run-grid-scene-option"
+                      data-x-index={col.originalIndex}
+                      aria-pressed={col.originalIndex === activeXIndex}
+                      onClick={() => handleSelectScene(col.originalIndex)}
+                      className={cn(
+                        "inline-flex h-8 min-h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-sm border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+                        col.originalIndex === activeXIndex
+                          ? TOOLBAR_BUTTON_ACTIVE_CLASS
+                          : TOOLBAR_BUTTON_INACTIVE_CLASS,
+                      )}
+                    >
+                      {col.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="run-grid-scene-next"
+                  aria-label={t("nextScene")}
+                  title={t("nextScene")}
+                  disabled={activeXIndex >= allXColumns.length - 1}
+                  onClick={() => handleSelectScene(activeXIndex + 1)}
+                  className="inline-flex h-8 min-h-8 w-8 min-w-8 shrink-0 items-center justify-center rounded-sm border border-border/50 bg-background text-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <HugeiconsIcon
+                    icon={ArrowRight01Icon}
+                    strokeWidth={2}
+                    className="size-4"
+                    aria-hidden="true"
+                  />
+                </button>
+              </>
+            ) : null}
+
+            {viewMode === "matrix" ? (
+              <>
+                <div
+                  role="group"
+                  aria-label={t("imageSizeLabel")}
+                  data-testid="run-grid-image-size-controls"
+                  className="flex min-w-0 shrink-0 items-center gap-1"
+                >
+                  {(["sm", "md", "lg"] as const).map((size) => {
+                    const label =
+                      size === "sm"
+                        ? t("compactSizeSmall")
+                        : size === "md"
+                          ? t("compactSizeMedium")
+                          : t("compactSizeLarge");
+                    const ariaLabel =
+                      size === "sm"
+                        ? t("imageSizeSmallAria")
+                        : size === "md"
+                          ? t("imageSizeMediumAria")
+                          : t("imageSizeLargeAria");
+                    const pressed = matrixImageSize === size;
+                    return (
+                      <button
+                        key={size}
+                        type="button"
+                        data-testid={`run-grid-image-size-${size}`}
+                        aria-pressed={pressed}
+                        aria-label={ariaLabel}
+                        title={ariaLabel}
+                        onClick={() => handleSelectMatrixImageSize(size)}
+                        className={cn(
+                          "inline-flex h-8 min-h-8 min-w-8 items-center justify-center rounded-sm border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+                          pressed
+                            ? TOOLBAR_BUTTON_ACTIVE_CLASS
+                            : TOOLBAR_BUTTON_INACTIVE_CLASS,
+                        )}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span
+                  data-testid="run-grid-compact-matrix-hint"
+                  className="ml-auto min-w-0 truncate text-[10px] text-muted-foreground"
+                >
+                  {t("compactMatrixHint", {
+                    count: visibleXColumns.length,
+                  })}
+                </span>
+              </>
+            ) : null}
+          </div>
+        )}
+
+        {isNarrow ? (
+          <MobileToolsBar
+            activePanel={mobileDrawerPanel}
+            viewMode={viewMode}
+            onToggleViewMode={() =>
+              handleSelectViewMode(
+                viewMode === "gallery" ? "matrix" : "gallery",
+              )
+            }
+            searchMatchCount={searchMatches.length}
+            hasSearchQuery={searchQuery.trim().length > 0}
+            favoritesCount={favoritePanelRows.length}
+            isAuthenticated={!!user}
+            onOpenPanel={handleOpenMobilePanel}
+            getTriggerRef={getMobileTriggerRef}
+          />
+        ) : null}
 
         <div
           ref={scrollElementRef}
           tabIndex={-1}
           className={cn(
             "relative min-h-0 min-w-0 max-w-full flex-1",
-            viewMode === "single"
+            isNarrow && "order-2",
+            viewMode === "single" || isGalleryMode
               ? "overflow-x-hidden overflow-y-auto"
               : "overflow-auto",
           )}
@@ -2834,6 +3050,316 @@ function VirtualGridContent({
                   </div>
                 );
               })}
+            </div>
+          ) : isGalleryMode ? (
+            <div
+              className="relative w-full min-w-0"
+              style={{ height: scrollContentHeight }}
+            >
+              {virtualRows.map((virtualRow) => {
+                const pairIndex = virtualRow.index;
+                const listIndexes = getListIndexesForVirtualRow(
+                  pairIndex,
+                  grid.y_indexes.length,
+                  viewMode,
+                );
+                const isOverscanRow = !isVirtualRowInViewport(virtualRow);
+                if (isOverscanRow && virtualRow.end <= viewportScrollOffset) {
+                  return null;
+                }
+                return (
+                  <div
+                    key={virtualRow.key}
+                    className="absolute left-0 top-0 w-full min-w-0 max-w-full"
+                    data-testid="run-grid-gallery-row"
+                    data-pair-index={pairIndex}
+                    style={{
+                      height: virtualRow.size,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                  >
+                    <div className="grid h-full w-full min-w-0 grid-cols-2 gap-1 px-1 py-0.5">
+                      {listIndexes.map((listIndex) => {
+                        const yIndex =
+                          grid.y_indexes[listIndex] ?? listIndex;
+                        const cachedRow = rowCacheRef.current.get(yIndex);
+                        const preloadedYLabel =
+                          grid.y_labels?.[listIndex] ?? "";
+                        const promptParts =
+                          yPromptPartsByIndex.get(yIndex);
+                        const yLabel =
+                          cachedRow && cachedRow.status === "ready"
+                            ? (cachedRow.yValue ?? preloadedYLabel)
+                            : preloadedYLabel;
+                        const styleKey =
+                          styleKeyByYIndex?.get(yIndex) ?? null;
+                        const isRowHighlighted =
+                          highlightedRow?.yIndex === yIndex;
+                        const favoriteLabel = buildFavoriteLabelSnapshot({
+                          artistPrompt: promptParts?.artist,
+                          commonPrompt: promptParts?.commonPrompt,
+                          legacyPrompt: yLabel,
+                        });
+                        return (
+                          <div
+                            key={`${virtualRow.key}-${listIndex}`}
+                            className="relative min-h-0 min-w-0"
+                            tabIndex={-1}
+                            inert={isOverscanRow || undefined}
+                            data-testid="run-grid-row"
+                            data-row-index={yIndex}
+                            data-line-number={listIndex + 1}
+                            data-highlighted={
+                              isRowHighlighted ? "true" : undefined
+                            }
+                            data-highlight-state={
+                              isRowHighlighted
+                                ? highlightedRow?.ready
+                                  ? "ready"
+                                  : "pending"
+                                : undefined
+                            }
+                          >
+                            {activeXColumn ? (
+                              <MobileGalleryCard
+                                listIndex={listIndex}
+                                yIndex={yIndex}
+                                activeXIndex={activeXIndex}
+                                activeXLabel={activeXLabel}
+                                yLabel={yLabel}
+                                preloadedYLabel={preloadedYLabel}
+                                cachedRow={cachedRow}
+                                promptParts={promptParts}
+                                previewHeight={previewHeight}
+                                blurhashMap={blurhashMap}
+                                isAuthenticated={!!user}
+                                currentUserId={user?.id ?? null}
+                                grant={viewAccess?.grant ?? null}
+                                isInProgress={
+                                  evaluationStatus === "in_progress"
+                                }
+                                onRefreshViewAccess={onRefreshViewAccess}
+                                onRequireLogin={() =>
+                                  setLoginDialogOpen(true)
+                                }
+                                onOpenCellDialog={openCellDialog}
+                                onThumbLoad={markThumbAsLoaded}
+                                globallyLoadedKeys={
+                                  loadedThumbKeysRef.current
+                                }
+                                sceneEpoch={sceneEpoch}
+                                releaseId={currentView?.release_id ?? null}
+                                onRetryRow={retryRow}
+                                isRowRetrying={isRowRetrying(yIndex)}
+                                onOpenFullPrompt={() =>
+                                  handleOpenFullPrompt({
+                                    virtualRowIndex: listIndex,
+                                    yIndex,
+                                    cachedRow,
+                                    preloadedYLabel,
+                                    yLabel,
+                                    promptParts,
+                                  })
+                                }
+                                onCopyPromptPart={copyPromptPart}
+                                onCopyRowLabel={copyRowLabel}
+                                favoriteStar={
+                                  styleKey
+                                    ? {
+                                        isFavorite:
+                                          favoriteKeys.has(styleKey),
+                                        onToggle: () =>
+                                          handleToggleFavorite(
+                                            styleKey,
+                                            favoriteLabel,
+                                          ),
+                                      }
+                                    : null
+                                }
+                                isHighlighted={isRowHighlighted}
+                                highlightReady={highlightedRow?.ready === true}
+                              />
+                            ) : (
+                              <div
+                                className="h-full w-full min-w-0 max-w-full"
+                                data-testid="run-grid-single-empty"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : isCompactMatrix ? (
+            <div className="relative" style={{ minWidth: gridMinWidth }}>
+              <div
+                className="bg-background/95 supports-backdrop-filter:bg-background/80 sticky top-0 z-30 border-b border-border/40 backdrop-blur"
+                data-testid="run-grid-compact-scene-header"
+              >
+                <div className="grid" style={{ gridTemplateColumns }}>
+                  {visibleXColumns.map((col) => (
+                    <div
+                      key={col.key}
+                      className="flex h-[26px] min-w-0 items-center border-r border-border/40 px-1.5"
+                      data-testid="run-grid-scene-header-cell"
+                    >
+                      <p className="text-muted-foreground truncate text-[10px] font-medium">
+                        {col.label}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="relative"
+                style={{ height: scrollContentHeight }}
+              >
+                {virtualRows.map((virtualRow) => {
+                  const listIndex = virtualRow.index;
+                  const yIndex =
+                    grid.y_indexes[listIndex] ?? listIndex;
+                  const cachedRow = rowCacheRef.current.get(yIndex);
+                  const preloadedYLabel =
+                    grid.y_labels?.[listIndex] ?? "";
+                  const promptParts = yPromptPartsByIndex.get(yIndex);
+                  const yLabel =
+                    cachedRow && cachedRow.status === "ready"
+                      ? (cachedRow.yValue ?? preloadedYLabel)
+                      : preloadedYLabel;
+                  const styleKey = styleKeyByYIndex?.get(yIndex) ?? null;
+                  const isRowHighlighted =
+                    highlightedRow?.yIndex === yIndex;
+                  const isOverscanRow = !isVirtualRowInViewport(virtualRow);
+                  if (isOverscanRow && virtualRow.end <= viewportScrollOffset) {
+                    return null;
+                  }
+                  const favoriteLabel = buildFavoriteLabelSnapshot({
+                    artistPrompt: promptParts?.artist,
+                    commonPrompt: promptParts?.commonPrompt,
+                    legacyPrompt: yLabel,
+                  });
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      className={cn(
+                        "absolute left-0 top-0 w-full border-b border-border/40",
+                        isRowHighlighted
+                          ? highlightedRow?.ready
+                            ? "ring-2 ring-inset ring-primary bg-primary/10 transition-colors duration-300"
+                            : "ring-1 ring-inset ring-primary/50 bg-primary/5"
+                          : undefined,
+                      )}
+                      tabIndex={-1}
+                      inert={isOverscanRow || undefined}
+                      data-testid="run-grid-row"
+                      data-row-index={yIndex}
+                      data-line-number={listIndex + 1}
+                      data-highlighted={isRowHighlighted ? "true" : undefined}
+                      data-highlight-state={
+                        isRowHighlighted
+                          ? highlightedRow?.ready
+                            ? "ready"
+                            : "pending"
+                          : undefined
+                      }
+                      style={{
+                        height: virtualRow.size,
+                        transform: `translateY(${virtualRow.start}px)`,
+                      }}
+                    >
+                      <div className="flex h-full min-w-0 flex-col">
+                        <VirtualGridRowLabel
+                          cachedRow={cachedRow}
+                          preloadedYLabel={preloadedYLabel}
+                          promptParts={promptParts}
+                          yLabel={yLabel}
+                          virtualRowIndex={listIndex}
+                          onCopyRowLabel={copyRowLabel}
+                          onCopyPromptPart={copyPromptPart}
+                          highlightTerm={searchQuery.trim() || undefined}
+                          favoriteStar={
+                            styleKey
+                              ? {
+                                  isFavorite: favoriteKeys.has(styleKey),
+                                  onToggle: () =>
+                                    handleToggleFavorite(
+                                      styleKey,
+                                      favoriteLabel,
+                                    ),
+                                }
+                              : null
+                          }
+                          compact
+                          compactHeaderWidth={scrollViewportWidth}
+                          onViewFullPrompt={() =>
+                            handleOpenFullPrompt({
+                              virtualRowIndex: listIndex,
+                              yIndex,
+                              cachedRow,
+                              preloadedYLabel,
+                              yLabel,
+                              promptParts,
+                            })
+                          }
+                        />
+                        <div
+                          className="grid min-h-0 min-w-0 flex-1"
+                          style={{ gridTemplateColumns }}
+                        >
+                          {visibleXColumns.map((col) => {
+                            const xLabel = col.label;
+                            const xKey = col.key;
+                            const xIndex = col.originalIndex;
+                            const rowEntry = rowCacheRef.current.get(yIndex);
+                            return (
+                              <div
+                                key={`${xKey}-${yIndex}`}
+                                className="min-w-0 p-0.5"
+                              >
+                                <VirtualGridPreviewCell
+                                  variant="compact"
+                                  xKey={xKey}
+                                  xIndex={xIndex}
+                                  xLabel={xLabel}
+                                  yIndex={yIndex}
+                                  yLabel={yLabel}
+                                  rowEntry={rowEntry}
+                                  blurhashMap={blurhashMap}
+                                  previewHeight={previewHeight}
+                                  isAuthenticated={!!user}
+                                  currentUserId={user?.id ?? null}
+                                  grant={viewAccess?.grant ?? null}
+                                  isInProgress={
+                                    evaluationStatus === "in_progress"
+                                  }
+                                  onRefreshViewAccess={onRefreshViewAccess}
+                                  onRequireLogin={() =>
+                                    setLoginDialogOpen(true)
+                                  }
+                                  onOpenCellDialog={openCellDialog}
+                                  onThumbLoad={markThumbAsLoaded}
+                                  globallyLoadedKeys={
+                                    loadedThumbKeysRef.current
+                                  }
+                                  lineNumber={listIndex + 1}
+                                  sceneEpoch={sceneEpoch}
+                                  releaseId={currentView?.release_id ?? null}
+                                  onRetryRow={retryRow}
+                                  isRowRetrying={isRowRetrying(yIndex)}
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="relative" style={{ minWidth: gridMinWidth }}>
@@ -2994,20 +3520,6 @@ function VirtualGridContent({
             </div>
           )}
         </div>
-
-        {isNarrow ? (
-          <MobileToolsBar
-            activePanel={mobileDrawerPanel}
-            activeSceneLabel={activeXLabel}
-            sceneCount={allXColumns.length}
-            searchMatchCount={searchMatches.length}
-            hasSearchQuery={searchQuery.trim().length > 0}
-            favoritesCount={favoritePanelRows.length}
-            isAuthenticated={!!user}
-            onOpenPanel={handleOpenMobilePanel}
-            getTriggerRef={getMobileTriggerRef}
-          />
-        ) : null}
 
         <VirtualGridCellDialog
           open={dialogOpen}

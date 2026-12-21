@@ -467,6 +467,30 @@ function searchInput(page: Page): Locator {
   return page.locator(SEARCH_INPUT_SELECTOR);
 }
 
+function searchToggle(page: Page): Locator {
+  return promptToolbar(page).getByTestId("prompt-mobile-search-toggle");
+}
+
+async function openPromptSearch(page: Page): Promise<Locator> {
+  const search = searchInput(page);
+  if (!(await search.isVisible().catch(() => false))) {
+    const toggle = searchToggle(page);
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    await expect(search).toBeVisible();
+  }
+  return search;
+}
+
+async function fillPromptSearch(
+  page: Page,
+  value: string,
+): Promise<Locator> {
+  const search = await openPromptSearch(page);
+  await search.fill(value);
+  return search;
+}
+
 function tocTrigger(page: Page): Locator {
   return promptToolbar(page)
     .getByRole("button", {
@@ -881,10 +905,10 @@ test.describe("task 31: mobile prompt codex", () => {
     { width: 390, height: 844 },
     { width: 320, height: 568 },
   ] as const) {
-    test.describe(`two-row toolbar at ${viewport.width}x${viewport.height}`, () => {
+    test.describe(`single-row toolbar at ${viewport.width}x${viewport.height}`, () => {
       test.use({ viewport, hasTouch: true, isMobile: true });
 
-      test("splits toolbar into two rows with touch-friendly controls, unique search input and working codex switch", async ({
+      test("keeps a compact single-row toolbar, expands search on demand and switches codex", async ({
         page,
         context,
         baseURL,
@@ -893,35 +917,39 @@ test.describe("task 31: mobile prompt codex", () => {
 
         const tocButton = tocTrigger(page);
         const search = searchInput(page);
+        const toggle = searchToggle(page);
         const settingsButton = settingsTrigger(page);
         const codexSelect = codexCombobox(page);
         const modelSelect = modelCombobox(page);
 
         await expect(page.locator(SEARCH_INPUT_SELECTOR)).toHaveCount(1);
         await expect(tocButton).toBeVisible();
+        await expect(toggle).toBeVisible();
         await expect(settingsButton).toBeVisible();
+        await expect(search).toBeHidden();
+        await expect(modelSelect).toBeHidden();
 
         const firstRowCenters = await expectSameRow([
           tocButton,
-          search,
+          codexSelect,
+          toggle,
           settingsButton,
         ]);
-        const secondRowCenters = await expectSameRow([codexSelect, modelSelect]);
+        const headerBox = await boxOf(promptToolbar(page));
         expect(
-          Math.min(...secondRowCenters),
-          "second row should be clearly below the first row",
-        ).toBeGreaterThan(Math.max(...firstRowCenters) + 20);
+          headerBox.height,
+          "collapsed mobile toolbar should stay a single compact row",
+        ).toBeLessThanOrEqual(56);
+        expect(headerBox.height).toBeGreaterThanOrEqual(44);
 
         await expectTouchTarget(tocButton, { maxWidth: 56 });
-        await expectTouchTarget(search);
+        await expectTouchTarget(toggle, { maxWidth: 56 });
         await expectTouchTarget(settingsButton, { maxWidth: 56 });
         await expectTouchTarget(codexSelect);
-        await expectTouchTarget(modelSelect);
         await expectWithinViewport(tocButton, viewport);
-        await expectWithinViewport(search, viewport);
+        await expectWithinViewport(toggle, viewport);
         await expectWithinViewport(settingsButton, viewport);
         await expectWithinViewport(codexSelect, viewport);
-        await expectWithinViewport(modelSelect, viewport);
         await expectNoPageOverflow(page);
 
         await page.evaluate(() => {
@@ -929,6 +957,7 @@ test.describe("task 31: mobile prompt codex", () => {
           if (active instanceof HTMLElement) active.blur();
         });
         await page.keyboard.press("/");
+        await expect(search).toBeVisible();
         await expectFocused(search);
 
         await search.fill("shared_marker");
@@ -944,21 +973,21 @@ test.describe("task 31: mobile prompt codex", () => {
         await expect(page.getByText("1/3", { exact: true })).toBeVisible();
         const countLabel = page.getByText("1/3", { exact: true }).first();
 
-        const matchRowCenters = await expectSameRow([
-          codexSelect,
-          modelSelect,
+        const searchRowCenters = await expectSameRow([
+          search,
           nextButton,
           prevButton,
           countLabel,
         ]);
         expect(
-          Math.min(...matchRowCenters),
-          "match navigation belongs to the second toolbar row",
+          Math.min(...searchRowCenters),
+          "search controls stay on the expanded row below the main row",
         ).toBeGreaterThan(Math.max(...firstRowCenters) + 20);
 
         await expectTouchTarget(nextButton, { maxWidth: 56 });
         await expectTouchTarget(prevButton, { maxWidth: 56 });
         await expectTouchTarget(clearButton, { maxWidth: 56 });
+        await expectWithinViewport(search, viewport);
         await expectWithinViewport(clearButton, viewport);
         await expectWithinViewport(nextButton, viewport);
         await expectWithinViewport(prevButton, viewport);
@@ -966,6 +995,12 @@ test.describe("task 31: mobile prompt codex", () => {
 
         await clearButton.click();
         await expect(search).toHaveValue("");
+        await expect(search).toBeHidden();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        expect(
+          (await boxOf(promptToolbar(page))).height,
+          "clearing search collapses the toolbar back to one row",
+        ).toBeLessThanOrEqual(56);
 
         await selectComboboxOption(page, codexSelect, "Extra Codex");
         await expect(
@@ -994,6 +1029,12 @@ test.describe("task 31: mobile prompt codex", () => {
       await settingsButton.click();
       await expect(dialog).toBeVisible();
       await expect(
+        dialog.getByRole("group", { name: /目标模型|target model/i }),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "ComfyUI", exact: true }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
         dialog.getByText(/平方|squared|weight²/i).first(),
       ).toBeVisible();
       await expect(dialog.getByText(/^(默认|default)$/i).first()).toBeVisible();
@@ -1010,7 +1051,7 @@ test.describe("task 31: mobile prompt codex", () => {
       await closeDialogWithButton(page);
       await expectFocused(settingsButton);
 
-      await searchInput(page).fill("unique_tag_beta");
+      await fillPromptSearch(page, "unique_tag_beta");
       await expect(
         page.getByText(/无匹配结果|no results/i).first(),
       ).toBeVisible();
@@ -1062,6 +1103,7 @@ test.describe("task 31: mobile prompt codex", () => {
       const clearButton = clearSearchButton(page);
       await clearButton.click();
       await expect(searchInput(page)).toHaveValue("");
+      await expect(searchInput(page)).toBeHidden();
       await expect(entryCard(page, "entry-basic")).toBeVisible();
 
       await clickCopyAndExpectSuccess(
@@ -1155,8 +1197,7 @@ test.describe("task 31: mobile prompt codex", () => {
       await expect(dialog).toBeHidden();
       await expectFocused(trigger);
 
-      const search = searchInput(page);
-      await search.fill("shared_marker");
+      const search = await fillPromptSearch(page, "shared_marker");
       const nextButton = page
         .getByRole("button", { name: /下一个匹配|next match/i })
         .first();
@@ -1208,6 +1249,7 @@ test.describe("task 31: mobile prompt codex", () => {
       const clearButton = clearSearchButton(page);
       await clearButton.click();
       await expect(search).toHaveValue("");
+      await expect(search).toBeHidden();
       await expect(entryCard(page, "entry-basic")).toBeVisible();
     });
 
@@ -1286,8 +1328,7 @@ test.describe("task 31: mobile prompt codex", () => {
       baseURL,
     }) => {
       await openPromptBrowser(page, context, baseURL);
-      const search = searchInput(page);
-      await search.fill("shared_marker");
+      const search = await fillPromptSearch(page, "shared_marker");
       await expect(page.getByText("3", { exact: true }).first()).toBeVisible();
       await search.focus();
       await search.evaluate((el) => {
@@ -1425,7 +1466,6 @@ test.describe("task 31: mobile prompt codex", () => {
       await page.getByRole("option", { name: /^short hair$/ }).click();
       await expect(charOneChoice).toContainText("short hair");
 
-      const modelSelect = modelCombobox(page);
       const settingsButton = settingsTrigger(page);
 
       await clickCopyAndExpectSuccess(
@@ -1452,7 +1492,20 @@ test.describe("task 31: mobile prompt codex", () => {
         "(masterpiece:1.44), best quality, custom_placeholder, blue hair, (blush:1.44)",
       );
 
-      await selectComboboxOption(page, modelSelect, "NovelAI");
+      await settingsButton.click();
+      await expect(settingsDialog).toBeVisible();
+      const novelAiButton = settingsDialog.getByRole("button", {
+        name: "NovelAI",
+        exact: true,
+      });
+      await novelAiButton.click();
+      await expect(novelAiButton).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        settingsDialog.getByText(/仅适用于 ComfyUI|only applies to ComfyUI/i),
+      ).toBeVisible();
+      await closeDialogWithButton(page);
+      await expectFocused(settingsButton);
+
       await clickCopyAndExpectSuccess(
         page,
         basic,
@@ -1466,9 +1519,14 @@ test.describe("task 31: mobile prompt codex", () => {
         "scenery | 1girl, short hair | 1boy, hat | cat ears | tail",
       );
 
-      await selectComboboxOption(page, modelSelect, "ComfyUI");
       await settingsButton.click();
       await expect(settingsDialog).toBeVisible();
+      const comfyUiButton = settingsDialog.getByRole("button", {
+        name: "ComfyUI",
+        exact: true,
+      });
+      await comfyUiButton.click();
+      await expect(comfyUiButton).toHaveAttribute("aria-pressed", "true");
       await chooseOptionInScope(
         page,
         settingsDialog,
@@ -1521,8 +1579,7 @@ test.describe("task 31: mobile prompt codex", () => {
       await closeDialogWithButton(page);
       await expect(dialog).toBeHidden();
 
-      const search = searchInput(page);
-      await search.fill("Nested Choice Independence");
+      await fillPromptSearch(page, "Nested Choice Independence");
       const nested = entryCard(page, "entry-nested-choice");
       await expect(nested).toBeVisible();
 
@@ -1607,8 +1664,7 @@ test.describe("task 31: mobile prompt codex", () => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await openPromptBrowser(page, context, baseURL);
 
-      const search = searchInput(page);
-      await search.fill("Nested Choice Independence");
+      await fillPromptSearch(page, "Nested Choice Independence");
       const nested = entryCard(page, "entry-nested-choice");
       await expect(nested).toBeVisible();
 
@@ -1722,8 +1778,7 @@ test.describe("task 31: mobile prompt codex", () => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await openPromptBrowser(page, context, baseURL);
 
-      const search = searchInput(page);
-      await search.fill("Nested Choice Independence");
+      await fillPromptSearch(page, "Nested Choice Independence");
       const nested = entryCard(page, "entry-nested-choice");
       await expect(nested).toBeVisible();
 
@@ -2083,21 +2138,53 @@ test.describe("task 31: mobile prompt codex", () => {
           const search = searchInput(page);
           const modelSelect = modelCombobox(page);
           const codexSelect = codexCombobox(page);
-          await expect(search).toBeVisible();
-          await expect(modelSelect).toBeVisible();
           await expect(codexSelect).toBeVisible();
-          await expectWithinViewport(search, viewport);
-          await expectWithinViewport(modelSelect, viewport);
           await expectWithinViewport(codexSelect, viewport);
 
           if (viewport.width < 768) {
             const tocButton = tocTrigger(page);
             const settingsButton = settingsTrigger(page);
+            const toggle = searchToggle(page);
             await expect(tocButton).toBeVisible();
             await expect(settingsButton).toBeVisible();
+            await expect(toggle).toBeVisible();
+            await expect(search).toBeHidden();
+            await expect(modelSelect).toBeHidden();
             await expectWithinViewport(tocButton, viewport);
             await expectWithinViewport(settingsButton, viewport);
+            await expectWithinViewport(toggle, viewport);
+
+            await toggle.click();
+            await expect(search).toBeVisible();
+            await expectWithinViewport(search, viewport);
+            await expectNoPageOverflow(page);
+            await toggle.click();
+            await expect(search).toBeHidden();
+            await expectNoPageOverflow(page);
+
+            await settingsButton.click();
+            const dialog = page.getByRole("dialog");
+            await expect(dialog).toBeVisible();
+            await page.waitForTimeout(300);
+            const modelGroup = dialog.getByRole("group", {
+              name: /目标模型|target model/i,
+            });
+            await expect(modelGroup).toBeVisible();
+            await expectWithinViewport(modelGroup, viewport);
+            for (const target of ["NovelAI", "ComfyUI"] as const) {
+              await expectWithinViewport(
+                dialog.getByRole("button", { name: target, exact: true }),
+                viewport,
+              );
+            }
+            await page.keyboard.press("Escape");
+            await expect(dialog).toBeHidden();
+            await expectNoPageOverflow(page);
           } else {
+            await expect(search).toBeVisible();
+            await expect(modelSelect).toBeVisible();
+            await expectWithinViewport(search, viewport);
+            await expectWithinViewport(modelSelect, viewport);
             const hasSidebar = await page
               .locator("aside")
               .first()
@@ -2221,6 +2308,25 @@ test.describe("task 31: mobile prompt codex", () => {
         const active = document.activeElement;
         if (active instanceof HTMLElement) active.blur();
       });
+      await page.keyboard.press("/");
+      const search = searchInput(page);
+      await expect(search).toBeVisible();
+      await expectFocused(search);
+      await page.keyboard.press("Shift+Tab");
+      const tocButton = tocTrigger(page);
+      await expectFocused(tocButton);
+      const tocFocus = await tocButton.evaluate((element) => {
+        const style = window.getComputedStyle(element);
+        return {
+          focusVisible: element.matches(":focus-visible"),
+          hasIndicator:
+            (style.outlineStyle !== "none" &&
+              Number.parseFloat(style.outlineWidth || "0") > 0) ||
+            (style.boxShadow !== "none" && style.boxShadow.trim() !== ""),
+        };
+      });
+      expect(tocFocus.focusVisible).toBe(true);
+      expect(tocFocus.hasIndicator).toBe(true);
 
       const hits: Array<{
         isSearch: boolean;
@@ -2278,11 +2384,6 @@ test.describe("task 31: mobile prompt codex", () => {
 
       expect(hits.some((hit) => hit.isSearch)).toBe(true);
       expect(hits.some((hit) => /设置|settings/i.test(hit.identity))).toBe(true);
-      expect(
-        hits.some((hit) =>
-          /目录|table of contents|contents|\btoc\b/i.test(hit.identity),
-        ),
-      ).toBe(true);
     });
 
     test("browser text zoom keeps narrow screens overflow-free and core controls reachable", async ({
@@ -2298,6 +2399,56 @@ test.describe("task 31: mobile prompt codex", () => {
         { viewport: { width: 390, height: 844 }, fontSize: "150%" },
       ];
 
+      const assertCompactToolbar = async (
+        viewport: { width: number; height: number },
+        options: { checkSettings: boolean },
+      ) => {
+        await expectNoPageOverflow(page);
+        const search = searchInput(page);
+        const tocButton = tocTrigger(page);
+        const settingsButton = settingsTrigger(page);
+        const toggle = searchToggle(page);
+        const codexSelect = codexCombobox(page);
+        for (const [control, label] of [
+          [tocButton, "目录按钮"],
+          [settingsButton, "设置按钮"],
+          [toggle, "搜索按钮"],
+          [codexSelect, "法典选择器"],
+        ] as const) {
+          await expect(control, `${label} 应可见`).toBeVisible();
+          await expectWithinViewport(control, viewport);
+        }
+        await expect(search).toBeHidden();
+        await expect(modelCombobox(page)).toBeHidden();
+        await expectNoPageOverflow(page);
+
+        await toggle.click();
+        await expect(search).toBeVisible();
+        await expectWithinViewport(search, viewport);
+        await expectNoPageOverflow(page);
+        await toggle.click();
+        await expect(search).toBeHidden();
+        await expectNoPageOverflow(page);
+
+        if (options.checkSettings) {
+          await settingsButton.click();
+          const dialog = page.getByRole("dialog");
+          await expect(dialog).toBeVisible();
+          await page.waitForTimeout(300);
+          for (const target of ["NovelAI", "ComfyUI"] as const) {
+            const button = dialog.getByRole("button", {
+              name: target,
+              exact: true,
+            });
+            await expect(button).toBeVisible();
+            await expectWithinViewport(button, viewport);
+          }
+          await page.keyboard.press("Escape");
+          await expect(dialog).toBeHidden();
+          await expectNoPageOverflow(page);
+        }
+      };
+
       for (const item of cases) {
         await page.setViewportSize(item.viewport);
         await gotoLoggedInPrompts(page, "zh");
@@ -2306,20 +2457,7 @@ test.describe("task 31: mobile prompt codex", () => {
           document.documentElement.style.fontSize = fontSize;
         }, item.fontSize);
         await page.waitForTimeout(150);
-
-        await expectNoPageOverflow(page);
-        const search = searchInput(page);
-        const tocButton = tocTrigger(page);
-        const settingsButton = settingsTrigger(page);
-        const modelSelect = modelCombobox(page);
-        await expect(search).toBeVisible();
-        await expect(tocButton).toBeVisible();
-        await expect(settingsButton).toBeVisible();
-        await expect(modelSelect).toBeVisible();
-        await expectWithinViewport(search, item.viewport);
-        await expectWithinViewport(tocButton, item.viewport);
-        await expectWithinViewport(settingsButton, item.viewport);
-        await expectWithinViewport(modelSelect, item.viewport);
+        await assertCompactToolbar(item.viewport, { checkSettings: true });
       }
 
       const zoomCases = [
@@ -2334,20 +2472,7 @@ test.describe("task 31: mobile prompt codex", () => {
           document.body.style.zoom = zoom;
         }, item.zoom);
         await page.waitForTimeout(150);
-
-        await expectNoPageOverflow(page);
-        const search = searchInput(page);
-        const tocButton = tocTrigger(page);
-        const settingsButton = settingsTrigger(page);
-        const modelSelect = modelCombobox(page);
-        await expect(search).toBeVisible();
-        await expect(tocButton).toBeVisible();
-        await expect(settingsButton).toBeVisible();
-        await expect(modelSelect).toBeVisible();
-        await expectWithinViewport(search, item.viewport);
-        await expectWithinViewport(tocButton, item.viewport);
-        await expectWithinViewport(settingsButton, item.viewport);
-        await expectWithinViewport(modelSelect, item.viewport);
+        await assertCompactToolbar(item.viewport, { checkSettings: false });
         await page.evaluate(() => {
           document.body.style.zoom = "";
         });

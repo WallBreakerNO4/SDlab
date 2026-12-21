@@ -2809,7 +2809,7 @@ test.describe("task 27: 原图下载与权限边界", () => {
       );
 
       await gotoModelDetail(page);
-      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "single");
+      await expect(runGrid(page)).toHaveAttribute("data-view-mode", "gallery");
       await expect(cellOpenButton(page, 0)).toBeVisible({ timeout: 10_000 });
       await waitForAnimationFrames(page, 3);
       await cellOpenButton(page, 0).click();

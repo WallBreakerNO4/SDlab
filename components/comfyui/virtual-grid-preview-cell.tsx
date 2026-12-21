@@ -5,13 +5,18 @@ import { cn } from "@/lib/utils";
 import { BlurhashCanvas } from "./blurhash-canvas";
 import { GridImage } from "./grid-image";
 import { pickBestVariants } from "./virtual-grid-utils";
-import type { VirtualGridViewMode } from "./use-virtual-grid-layout";
 import type { RunViewAccess } from "@/app/models/[runDir]/model-detail-types";
 import type {
   BlurhashCell,
   CachedRow,
   RowCell,
 } from "./virtual-grid-types";
+
+export type VirtualGridPreviewCellVariant =
+  | "matrix"
+  | "single"
+  | "gallery"
+  | "compact";
 
 type VirtualGridPreviewCellProps = {
   xKey: string;
@@ -40,7 +45,7 @@ type VirtualGridPreviewCellProps = {
   onThumbLoad: (cacheKey: string) => void;
   /** Global set of already-loaded image cache keys, persisted across re-renders. */
   globallyLoadedKeys?: Set<string>;
-  variant?: VirtualGridViewMode;
+  variant?: VirtualGridPreviewCellVariant;
   lineNumber?: number;
   sceneEpoch?: number;
   releaseId?: string | null;
@@ -83,6 +88,9 @@ export function VirtualGridPreviewCell({
   const imageRetryNonce =
     imageRetryState.key === cellIdentity ? imageRetryState.nonce : 0;
   const isSingle = variant === "single";
+  const isGallery = variant === "gallery";
+  const isCompact = variant === "compact";
+  const isCompactLike = isGallery || isCompact;
   const rowCell =
     rowEntry && rowEntry.status === "ready"
       ? (rowEntry.cellsByX.get(xIndex) ?? null)
@@ -142,8 +150,15 @@ export function VirtualGridPreviewCell({
   const previewNode = showImage ? (
     <div
       className={cn(
-        "w-full min-w-0 max-w-full rounded border border-border/40 relative",
-        isSingle ? "overflow-clip" : "overflow-hidden",
+        "w-full min-w-0 max-w-full relative",
+        isGallery
+          ? "overflow-hidden"
+          : isCompact
+            ? "overflow-hidden rounded-sm border border-border/40"
+            : cn(
+                "rounded border border-border/40",
+                isSingle ? "overflow-clip" : "overflow-hidden",
+              ),
       )}
       style={{ height: previewHeight }}
     >
@@ -151,10 +166,12 @@ export function VirtualGridPreviewCell({
         className={cn(
           "w-full h-full",
           !isSingle &&
+            !isCompactLike &&
             "transition-transform duration-500 ease-out group-hover/cell:scale-[1.03]",
         )}
       >
         <GridImage
+          imageFit={isCompactLike ? "cover" : "contain"}
           thumbVariants={thumbVariants}
           blurhash={effectiveBlurhash}
           alt={
@@ -262,7 +279,7 @@ export function VirtualGridPreviewCell({
       key={`${xKey}-${yIndex}`}
       className={cn(
         "flex flex-col transition-colors group/cell",
-        isSingle
+        isSingle || isCompactLike
           ? "w-full min-w-0"
           : "h-full border-r border-border/40 p-2 hover:bg-muted/20",
       )}

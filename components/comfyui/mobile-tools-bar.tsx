@@ -3,29 +3,36 @@
 import { useTranslations } from "next-intl";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
+  GridViewIcon,
+  Layout2ColumnIcon,
   Search01Icon,
   Settings02Icon,
   StarIcon,
-  ViewIcon,
 } from "@hugeicons/core-free-icons";
 
+import type { ModelDetailViewMode } from "@/app/models/[runDir]/use-model-detail-view";
 import { cn } from "@/lib/utils";
 import type { MobileDrawerPanel } from "./mobile-tools-drawer";
 
 export type MobileToolsBarProps = {
   activePanel: MobileDrawerPanel | null;
-  activeSceneLabel: string | null;
-  sceneCount: number;
+  viewMode: ModelDetailViewMode;
+  onToggleViewMode: () => void;
   searchMatchCount: number;
   hasSearchQuery: boolean;
   favoritesCount: number;
   isAuthenticated: boolean;
-  onOpenPanel: (panel: MobileDrawerPanel, triggerElement: HTMLButtonElement | null) => void;
-  getTriggerRef?: (panel: MobileDrawerPanel) => (el: HTMLButtonElement | null) => void;
+  onOpenPanel: (
+    panel: MobileDrawerPanel,
+    triggerElement: HTMLButtonElement | null,
+  ) => void;
+  getTriggerRef?: (
+    panel: MobileDrawerPanel,
+  ) => (el: HTMLButtonElement | null) => void;
 };
 
 const BAR_BUTTON_BASE_CLASS =
-  "relative flex min-h-[44px] min-w-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-sm border px-1 py-1 transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-40";
+  "relative flex min-h-[44px] min-w-[44px] w-full flex-col items-center justify-center gap-0.5 rounded-sm border px-1 py-0.5 transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:pointer-events-none disabled:opacity-40";
 const BAR_BUTTON_ACTIVE_CLASS = "border-primary bg-primary/10 text-foreground";
 const BAR_BUTTON_INACTIVE_CLASS =
   "border-border/50 bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground";
@@ -40,8 +47,8 @@ function formatBadgeCount(count: number): string {
 
 export function MobileToolsBar({
   activePanel,
-  activeSceneLabel,
-  sceneCount,
+  viewMode,
+  onToggleViewMode,
   searchMatchCount,
   hasSearchQuery,
   favoritesCount,
@@ -51,12 +58,14 @@ export function MobileToolsBar({
 }: MobileToolsBarProps) {
   const t = useTranslations("virtualGrid");
 
-  const sceneActionLabel = t("mobileSceneAction");
-  const sceneAriaLabel = activeSceneLabel
-    ? `${sceneActionLabel} — ${activeSceneLabel}`
-    : sceneActionLabel;
-  const sceneTitle = activeSceneLabel ?? sceneActionLabel;
   const showFavoritesBadge = isAuthenticated && favoritesCount > 0;
+  const isMatrix = viewMode === "matrix";
+  const viewToggleLabel = isMatrix
+    ? t("mobileGalleryView")
+    : t("mobileMatrixView");
+  const viewToggleAriaLabel = isMatrix
+    ? t("switchToGalleryLabel")
+    : t("switchToMatrixLabel");
 
   const panelButtonClass = (panel: MobileDrawerPanel) =>
     cn(
@@ -73,28 +82,28 @@ export function MobileToolsBar({
     <nav
       aria-label={t("mobileBarLabel")}
       data-testid="run-grid-mobile-bar"
-      className="shrink-0 border-t border-border/50 bg-background/95 px-1.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
+      className="order-3 shrink-0 border-t border-border/50 bg-background/95 px-1.5 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
     >
       <div className="grid min-w-0 grid-cols-4 gap-1">
         <button
-          ref={getTriggerRef?.("scene")}
           type="button"
-          data-testid="run-grid-mobile-scene-trigger"
-          aria-label={sceneAriaLabel}
-          title={sceneTitle}
-          aria-expanded={activePanel === "scene"}
-          aria-controls={panelControlsId("scene")}
-          disabled={sceneCount === 0}
-          onClick={(event) => onOpenPanel("scene", event.currentTarget)}
-          className={panelButtonClass("scene")}
+          data-testid="run-grid-mobile-view-toggle"
+          data-active-view-mode={viewMode}
+          aria-label={viewToggleAriaLabel}
+          title={viewToggleAriaLabel}
+          onClick={onToggleViewMode}
+          className={cn(
+            BAR_BUTTON_BASE_CLASS,
+            BAR_BUTTON_INACTIVE_CLASS,
+          )}
         >
           <HugeiconsIcon
-            icon={ViewIcon}
+            icon={isMatrix ? Layout2ColumnIcon : GridViewIcon}
             strokeWidth={2}
             className={BAR_ICON_CLASS}
             aria-hidden="true"
           />
-          <span className={BAR_LABEL_CLASS}>{sceneActionLabel}</span>
+          <span className={BAR_LABEL_CLASS}>{viewToggleLabel}</span>
         </button>
 
         <button
@@ -146,7 +155,7 @@ export function MobileToolsBar({
         <button
           ref={getTriggerRef?.("tools")}
           type="button"
-          data-testid="run-grid-narrow-tools"
+          data-testid="run-grid-mobile-tools"
           aria-label={t("openTools")}
           title={t("openTools")}
           aria-expanded={activePanel === "tools"}

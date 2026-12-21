@@ -316,6 +316,57 @@ export function MobileToolsDrawer({
     onSubmitJumpLine(lineNumber);
   };
 
+  const renderSceneList = (options?: { compact?: boolean }) => {
+    const compact = options?.compact ?? false;
+    if (allXColumns.length === 0) {
+      return (
+        <p className="p-3 text-xs text-muted-foreground">{t("noResults")}</p>
+      );
+    }
+    return (
+      <ul
+        className={cn(
+          "flex min-w-0 flex-col gap-1",
+          compact ? "p-2" : "p-2",
+        )}
+      >
+        {allXColumns.map((col) => {
+          const isActive = col.originalIndex === activeXIndex;
+          return (
+            <li key={`${col.originalIndex}-${col.key}`} className="min-w-0">
+              <button
+                type="button"
+                data-testid="mobile-drawer-scene-item"
+                data-x-index={col.originalIndex}
+                aria-pressed={isActive}
+                onClick={() => onSelectScene(col.originalIndex)}
+                className={cn(
+                  "flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-sm border px-2 py-1 text-left transition-colors",
+                  FOCUS_RING_CLASS,
+                  isActive
+                    ? "border-primary bg-primary/10 text-foreground"
+                    : "border-border/50 bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                )}
+              >
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-sm border border-border/50 text-[10px] tabular-nums">
+                  {col.originalIndex + 1}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                  {col.label}
+                </span>
+                {col.type ? (
+                  <span className="shrink-0 text-[10px] text-muted-foreground/70">
+                    {col.type}
+                  </span>
+                ) : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+
   const maxJumpLine = Math.max(1, totalRows);
   const middleJumpLine = Math.min(
     maxJumpLine,
@@ -561,52 +612,7 @@ export function MobileToolsDrawer({
         </div>
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-          {activePanel === "scene" ? (
-            allXColumns.length === 0 ? (
-              <p className="p-3 text-xs text-muted-foreground">
-                {t("noResults")}
-              </p>
-            ) : (
-              <ul className="flex min-w-0 flex-col gap-1 p-2">
-                {allXColumns.map((col) => {
-                  const isActive = col.originalIndex === activeXIndex;
-                  return (
-                    <li
-                      key={`${col.originalIndex}-${col.key}`}
-                      className="min-w-0"
-                    >
-                      <button
-                        type="button"
-                        data-testid="mobile-drawer-scene-item"
-                        data-x-index={col.originalIndex}
-                        aria-pressed={isActive}
-                        onClick={() => onSelectScene(col.originalIndex)}
-                        className={cn(
-                          "flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-sm border px-2 py-1 text-left transition-colors",
-                          FOCUS_RING_CLASS,
-                          isActive
-                            ? "border-primary bg-primary/10 text-foreground"
-                            : "border-border/50 bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-                        )}
-                      >
-                        <span className="flex size-6 shrink-0 items-center justify-center rounded-sm border border-border/50 text-[10px] tabular-nums">
-                          {col.originalIndex + 1}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                          {col.label}
-                        </span>
-                        {col.type ? (
-                          <span className="shrink-0 text-[10px] text-muted-foreground/70">
-                            {col.type}
-                          </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )
-          ) : null}
+          {activePanel === "scene" ? renderSceneList() : null}
 
           {activePanel === "search" ? (
             <div className="flex min-w-0 flex-col">
@@ -652,6 +658,22 @@ export function MobileToolsDrawer({
 
           {activePanel === "tools" ? (
             <div className="flex min-w-0 flex-col">
+              <section
+                className="min-w-0 border-b border-border/50"
+                data-testid="mobile-drawer-scenes-section"
+              >
+                <h3 className="flex items-center gap-1.5 border-b border-border/40 px-3 py-2 text-xs font-medium">
+                  <HugeiconsIcon
+                    icon={LayoutThreeColumnIcon}
+                    strokeWidth={2}
+                    className="size-3.5 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  {t("drawerSceneTitle")}
+                </h3>
+                {renderSceneList()}
+              </section>
+
               <section
                 className="min-w-0 border-b border-border/50 p-2.5"
                 data-testid="mobile-drawer-jump-section"

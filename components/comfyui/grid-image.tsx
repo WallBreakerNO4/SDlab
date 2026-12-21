@@ -30,6 +30,8 @@ type GridImageProps = {
   /** 调用方递增该值触发原地重试：公开图追加 retry 查询参数，私有图绕过 Cache API 强制重拉。 */
   externalRetryNonce?: number;
   onImageStateChange?: (state: "loading" | "loaded" | "error") => void;
+  /** 图片贴合方式：窄屏画廊/紧凑矩阵用 cover 消除多余黑边，宽屏矩阵/单列保持 contain。 */
+  imageFit?: "contain" | "cover";
 };
 
 export function GridImage({
@@ -49,6 +51,7 @@ export function GridImage({
   releaseId,
   externalRetryNonce = 0,
   onImageStateChange,
+  imageFit = "contain",
 }: GridImageProps) {
   const [loadedToken, setLoadedToken] = useState<string | null>(null);
   const [failedToken, setFailedToken] = useState<string | null>(null);
@@ -160,7 +163,8 @@ export function GridImage({
             key={requestToken}
             alt={alt}
             className={cn(
-              "relative z-10 h-full w-full object-contain transition-opacity duration-500",
+              "relative z-10 h-full w-full transition-opacity duration-500",
+              imageFit === "cover" ? "object-cover" : "object-contain",
               isLoaded ? "opacity-100" : "opacity-0",
             )}
             data-testid="run-grid-image"

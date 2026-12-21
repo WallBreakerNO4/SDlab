@@ -14,7 +14,12 @@ import { Button } from "@/components/ui/button"
 import { useModel } from "@/lib/prompt-model-context"
 import { cn } from "@/lib/utils"
 import { X } from "lucide-react"
-import type { FilterMode, FilterScope, WeightMode } from "@/lib/prompt-types"
+import type {
+  FilterMode,
+  FilterScope,
+  TargetModel,
+  WeightMode,
+} from "@/lib/prompt-types"
 
 interface PromptSettingsSheetProps {
   open: boolean
@@ -45,7 +50,7 @@ export function PromptSettingsSheet({
   onFilterModeChange,
 }: PromptSettingsSheetProps) {
   const t = useTranslations("prompts")
-  const { model, weightMode, setWeightMode } = useModel()
+  const { model, setModel, weightMode, setWeightMode } = useModel()
 
   const scopes: FilterScope[] = ["all", "name", "tag"]
   const modeLabels: Record<FilterMode, string> = {
@@ -93,6 +98,32 @@ export function PromptSettingsSheet({
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold text-foreground">
+              {t("modelLabel")}
+            </h3>
+            <div
+              role="group"
+              aria-label={t("modelLabel")}
+              className="flex gap-2"
+            >
+              {(["novelai", "comfyui"] as TargetModel[]).map((target) => (
+                <button
+                  key={target}
+                  type="button"
+                  aria-pressed={model === target}
+                  className={optionButtonClass(model === target)}
+                  onClick={() => setModel(target)}
+                >
+                  {target === "novelai" ? "NovelAI" : "ComfyUI"}
+                </button>
+              ))}
+            </div>
+            <p className="break-words text-xs text-muted-foreground">
+              {t("targetModelHint")}
+            </p>
+          </section>
+
           <section className="space-y-2">
             <h3 className="text-xs font-semibold text-foreground">
               {t("weightMode")}
