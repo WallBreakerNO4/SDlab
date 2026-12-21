@@ -9,9 +9,25 @@ import {
   useState,
 } from "react";
 import type { User } from "@supabase/supabase-js";
+import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { clearAllPrivateImageCaches } from "@/lib/private-image-cache";
 import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
+
+type AuthErrorCode =
+  | "auth_not_configured"
+  | "oauth_cancelled"
+  | "oauth_callback_failed"
+  | "oauth_start_failed"
+  | "provider_start_failed"
+  | "generic";
+
+type AuthErrorState = {
+  code: AuthErrorCode;
+  provider?: string;
+};
+
+type TranslateAuthFn = ReturnType<typeof useTranslations<"auth">>;
 
 type AuthContextValue = {
   user: User | null;
@@ -19,23 +35,41 @@ type AuthContextValue = {
   signInWithGoogle: () => Promise<void>;
   signInWithMicrosoft: () => Promise<void>;
   signOut: () => Promise<void>;
+  authError: string | null;
+  clearAuthError: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const AUTH_ERROR_QUERY_PARAM = "auth_error";
 
-function getAuthErrorMessage(code: string | null): string {
+function parseAuthErrorCode(code: string): AuthErrorCode {
   switch (code) {
     case "auth_not_configured":
-      return "当前环境尚未配置登录功能。";
     case "oauth_cancelled":
-      return "登录已取消，你可以在准备好后重新尝试。";
     case "oauth_callback_failed":
-      return "登录未完成，请重新尝试。";
     case "oauth_start_failed":
-      return "登录启动失败，请稍后重试。";
+      return code;
     default:
-      return "登录失败，请稍后重试。";
+      return "generic";
+  }
+}
+
+function formatAuthError(t: TranslateAuthFn, error: AuthErrorState): string {
+  switch (error.code) {
+    case "auth_not_configured":
+      return t("errors.authNotConfigured");
+    case "oauth_cancelled":
+      return t("errors.oauthCancelled");
+    case "oauth_callback_failed":
+      return t("errors.oauthCallbackFailed");
+    case "oauth_start_failed":
+      return t("errors.oauthStartFailed");
+    case "provider_start_failed":
+      return t("errors.providerStartFailed", {
+        provider: error.provider ?? "",
+      });
+    default:
+      return t("errors.generic");
   }
 }
 
@@ -71,6 +105,7 @@ export function AuthProvider({
   children: React.ReactNode;
   initialUser: User | null;
 }) {
+  const t = useTranslations("auth");
   const supabase = useMemo(() => {
     try {
       return createSupabaseBrowserClient();
@@ -81,23 +116,42 @@ export function AuthProvider({
   }, []);
 
   const [user, setUser] = useState<User | null>(initialUser);
+  const [authError, setAuthError] = useState<AuthErrorState | null>(null);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  const translatedAuthError = useMemo(
+    () => (authError ? formatAuthError(t, authError) : null),
+    [authError, t],
+  );
 
   useEffect(() => {
-    const currentUrl = new URL(window.location.href);
-    const authError = currentUrl.searchParams.get(AUTH_ERROR_QUERY_PARAM);
+    queueMicrotask(() => {
+      const currentUrl = new URL(window.location.href);
+      const authErrorParam = currentUrl.searchParams.get(
+        AUTH_ERROR_QUERY_PARAM,
+      );
 
-    if (!authError) {
-      return;
-    }
+      if (!authErrorParam) {
+        return;
+      }
 
-    toast.error(getAuthErrorMessage(authError));
-    currentUrl.searchParams.delete(AUTH_ERROR_QUERY_PARAM);
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
-    );
-  }, []);
+      const nextError: AuthErrorState = {
+        code: parseAuthErrorCode(authErrorParam),
+      };
+      // toast 提供即时反馈；内联状态供用户打开登录弹窗时仍可查看
+      setAuthError(nextError);
+      toast.error(formatAuthError(t, nextError));
+      currentUrl.searchParams.delete(AUTH_ERROR_QUERY_PARAM);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`,
+      );
+    });
+  }, [t]);
 
   useEffect(() => {
     if (!supabase) {
@@ -129,8 +183,12 @@ export function AuthProvider({
       providerLabel: string,
       scopes?: string,
     ) => {
+      clearAuthError();
+
       if (!supabase) {
-        toast.error(getAuthErrorMessage("auth_not_configured"));
+        const nextError: AuthErrorState = { code: "auth_not_configured" };
+        setAuthError(nextError);
+        toast.error(formatAuthError(t, nextError));
         return;
       }
 
@@ -147,10 +205,15 @@ export function AuthProvider({
           `[auth] Failed to start ${providerLabel} OAuth:`,
           error.message,
         );
-        toast.error(`${providerLabel} 登录启动失败，请稍后重试。`);
+        const nextError: AuthErrorState = {
+          code: "provider_start_failed",
+          provider: providerLabel,
+        };
+        setAuthError(nextError);
+        toast.error(formatAuthError(t, nextError));
       }
     },
-    [supabase],
+    [clearAuthError, supabase, t],
   );
 
   const signInWithGitHub = useCallback(async () => {
@@ -167,20 +230,20 @@ export function AuthProvider({
 
   const signOut = useCallback(async () => {
     if (!supabase) {
-      toast.error("当前环境尚未配置登录功能。");
+      toast.error(t("errors.authNotConfigured"));
       return;
     }
 
     const { error } = await supabase.auth.signOut();
     if (error) {
       console.error("[auth] Failed to sign out:", error.message);
-      toast.error("退出登录失败，请稍后重试。");
+      toast.error(t("errors.signOutFailed"));
       return;
     }
 
     await clearAllPrivateImageCaches();
     setUser(null);
-  }, [supabase]);
+  }, [supabase, t]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -189,6 +252,8 @@ export function AuthProvider({
       signInWithGoogle,
       signInWithMicrosoft,
       signOut,
+      authError: translatedAuthError,
+      clearAuthError,
     }),
     [
       user,
@@ -196,6 +261,8 @@ export function AuthProvider({
       signInWithGoogle,
       signInWithMicrosoft,
       signOut,
+      translatedAuthError,
+      clearAuthError,
     ],
   );
 

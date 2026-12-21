@@ -124,6 +124,7 @@
 @layer base {
   html {
     background-color: var(--background);
+    -webkit-text-size-adjust: 100%;
   }
   * {
     @apply border-border outline-ring/50;
@@ -136,6 +137,7 @@
 @layer components {
   .prose-custom {
     @apply max-w-3xl mx-auto text-sm text-foreground/90;
+    overflow-wrap: break-word;
   }
   .prose-custom h1 {
     @apply text-2xl font-bold mt-8 mb-4 tracking-tight text-foreground;
@@ -148,9 +150,15 @@
   }
   .prose-custom p {
     @apply mb-4 leading-relaxed;
+    overflow-wrap: break-word;
+  }
+  .prose-custom li {
+    overflow-wrap: break-word;
   }
   .prose-custom a {
     @apply text-primary font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .prose-custom ul {
     @apply list-disc pl-6 mb-4 space-y-1;
@@ -168,7 +176,7 @@
     @apply bg-muted/50 rounded-md px-1.5 py-0.5 font-mono text-[0.85em];
   }
   .prose-custom pre {
-    @apply bg-muted/50 rounded-lg p-4 mb-4 overflow-x-auto;
+    @apply bg-muted/50 rounded-lg p-4 mb-4 max-w-full overflow-x-auto;
   }
   .prose-custom pre code {
     @apply bg-transparent p-0 text-[0.85em];
@@ -177,7 +185,7 @@
     @apply block h-auto max-w-full rounded-lg border border-border/70;
   }
   .prose-custom table {
-    @apply mb-4 block w-full overflow-x-auto border-collapse text-left text-sm;
+    @apply mb-4 block w-full max-w-full overflow-x-auto border-collapse text-left text-sm;
   }
   .prose-custom th {
     @apply border border-border bg-muted/50 px-3 py-2 font-semibold whitespace-nowrap;
@@ -235,6 +243,14 @@
   to {
     opacity: 1;
     transform: translateX(0);
+  }
+}
+
+/* ── Mobile Footer Visibility ── */
+
+@media (max-width: 767px) {
+  body:has([data-hide-mobile-footer="true"]) [data-site-footer="true"] {
+    display: none;
   }
 }
 

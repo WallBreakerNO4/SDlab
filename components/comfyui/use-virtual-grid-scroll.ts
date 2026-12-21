@@ -11,12 +11,14 @@ import {
 import type { Virtualizer } from "@tanstack/react-virtual";
 
 import {
+  buildModelDetailUrl,
   buildScrollAnchor,
   loadSavedScrollAnchor,
   parseLineNumberFromHash,
   resolveScrollOffsetFromAnchor,
   saveScrollAnchor,
 } from "./virtual-grid-utils";
+import { lineNumberToVirtualRowIndex } from "./mobile-gallery-layout";
 
 type UseVirtualGridScrollOptions = {
   scrollElementRef: RefObject<HTMLDivElement | null>;
@@ -25,7 +27,9 @@ type UseVirtualGridScrollOptions = {
   rowHeight: number;
   runDir: string;
   scrollViewportWidth: number | null;
+  viewMode?: string;
   suppressPersistRef?: RefObject<boolean>;
+  onHashLineNavigate?: (lineNumber: number, isInitial: boolean) => void;
 };
 
 export function useVirtualGridScroll({
@@ -35,9 +39,16 @@ export function useVirtualGridScroll({
   rowHeight,
   runDir,
   scrollViewportWidth,
+  viewMode = "matrix",
   suppressPersistRef,
+  onHashLineNavigate,
 }: UseVirtualGridScrollOptions) {
   const didRestoreScrollRef = useRef(false);
+  const onHashLineNavigateRef = useRef(onHashLineNavigate);
+
+  useEffect(() => {
+    onHashLineNavigateRef.current = onHashLineNavigate;
+  }, [onHashLineNavigate]);
 
   const scrollToLineNumber = useCallback(
     (lineNumber: number): boolean => {
@@ -49,17 +60,26 @@ export function useVirtualGridScroll({
         return false;
       }
 
-      rowVirtualizer.scrollToIndex(lineNumber - 1, { align: "start" });
+      rowVirtualizer.scrollToIndex(
+        lineNumberToVirtualRowIndex(lineNumber, viewMode),
+        { align: "start" },
+      );
       return true;
     },
-    [gridYIndexes.length, rowVirtualizer],
+    [gridYIndexes.length, rowVirtualizer, viewMode],
   );
 
   const scrollToHashLine = useCallback(
-    (rawHash: string): boolean => {
+    (rawHash: string, isInitial: boolean): boolean => {
       const lineNumber = parseLineNumberFromHash(rawHash, gridYIndexes.length);
       if (lineNumber === null) {
         return false;
+      }
+
+      const onHashNavigate = onHashLineNavigateRef.current;
+      if (onHashNavigate) {
+        onHashNavigate(lineNumber, isInitial);
+        return true;
       }
 
       return scrollToLineNumber(lineNumber);
@@ -72,8 +92,27 @@ export function useVirtualGridScroll({
       return;
     }
 
-    const nextHash = encodeURIComponent(String(lineNumber));
-    const nextUrl = `${window.location.pathname}${window.location.search}#${nextHash}`;
+    const nextUrl = buildModelDetailUrl(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash,
+      { lineNumber },
+    );
+
+    window.history.replaceState(null, "", nextUrl);
+  }, []);
+
+  const syncUrlSceneIndex = useCallback((sceneIndex: number) => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const nextUrl = buildModelDetailUrl(
+      window.location.pathname,
+      window.location.search,
+      window.location.hash,
+      { sceneIndex },
+    );
 
     window.history.replaceState(null, "", nextUrl);
   }, []);
@@ -88,12 +127,13 @@ export function useVirtualGridScroll({
       scrollElement.scrollTop,
       gridYIndexes,
       rowHeight,
+      viewMode,
     );
     if (!anchor) return;
 
     saveScrollAnchor(runDir, anchor);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollElementRef is a stable ref
-  }, [gridYIndexes, rowHeight, runDir, suppressPersistRef]);
+  }, [gridYIndexes, rowHeight, runDir, suppressPersistRef, viewMode]);
 
   useLayoutEffect(() => {
     if (didRestoreScrollRef.current) {
@@ -105,7 +145,7 @@ export function useVirtualGridScroll({
     }
 
     didRestoreScrollRef.current = true;
-    if (scrollToHashLine(window.location.hash)) {
+    if (scrollToHashLine(window.location.hash, true)) {
       return;
     }
 
@@ -118,6 +158,7 @@ export function useVirtualGridScroll({
       anchor,
       gridYIndexes,
       rowHeight,
+      viewMode,
     );
     if (targetOffset === null) {
       return;
@@ -131,11 +172,12 @@ export function useVirtualGridScroll({
     runDir,
     scrollToHashLine,
     scrollViewportWidth,
+    viewMode,
   ]);
 
   useEffect(() => {
     const handleHashChange = () => {
-      scrollToHashLine(window.location.hash);
+      scrollToHashLine(window.location.hash, false);
     };
 
     window.addEventListener("hashchange", handleHashChange);
@@ -184,5 +226,5 @@ export function useVirtualGridScroll({
     persistCurrentScrollAnchor();
   }, [persistCurrentScrollAnchor]);
 
-  return { scrollToLineNumber, syncUrlHashWithLineNumber };
+  return { scrollToLineNumber, syncUrlHashWithLineNumber, syncUrlSceneIndex };
 }

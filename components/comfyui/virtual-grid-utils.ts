@@ -1,6 +1,7 @@
 import type {
   CachedRow,
   ImageVariantSource,
+  PromptParts,
   RowCell,
   RowItem,
   RowMeta,
@@ -9,6 +10,12 @@ import type {
   SavedScrollAnchor,
   VariantSources,
 } from "./virtual-grid-types";
+import {
+  getListIndexesForVirtualRow,
+  getVirtualRowCount,
+  getVirtualRowIndexForListIndex,
+  isGalleryViewMode,
+} from "./mobile-gallery-layout";
 
 const SCROLL_ANCHOR_STORAGE_VERSION = 1 as const;
 const SCROLL_ANCHOR_STORAGE_PREFIX = "sd-style-lab:model-grid-anchor:";
@@ -24,12 +31,82 @@ export function getNonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+export function normalizePromptPart(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function resolvePromptSummary({
+  artist,
+  commonPrompt,
+  legacyLabel,
+  labels,
+}: {
+  artist: string | null;
+  commonPrompt: string | null;
+  legacyLabel: string;
+  labels: {
+    copyArtist: string;
+    copyCommonPrompt: string;
+    copyPrompt: string;
+  };
+}): {
+  summary: string;
+  hasSummary: boolean;
+  copyAction: {
+    value: string;
+    kind: "artist" | "common" | null;
+    label: string;
+  } | null;
+} {
+  const summary = artist ?? commonPrompt ?? legacyLabel;
+  const trimmedSummary = summary.trim();
+  const hasSummary = trimmedSummary.length > 0 && trimmedSummary !== "-";
+  const copyAction = artist
+    ? { value: artist, kind: "artist" as const, label: labels.copyArtist }
+    : commonPrompt
+      ? {
+          value: commonPrompt,
+          kind: "common" as const,
+          label: labels.copyCommonPrompt,
+        }
+      : hasSummary
+        ? { value: legacyLabel, kind: null, label: labels.copyPrompt }
+        : null;
+  return { summary, hasSummary, copyAction };
+}
+
+export function normalizePromptParts(
+  promptParts: PromptParts | null | undefined,
+): PromptParts | null {
+  if (!promptParts) return null;
+  const artist = normalizePromptPart(promptParts.artist);
+  const commonPrompt = normalizePromptPart(promptParts.commonPrompt);
+  if (!artist && !commonPrompt) return null;
+  return { artist, commonPrompt };
+}
+
 function getFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
+}
+
+export function clampRowOffsetRatio(value: unknown): number {
+  const ratio = getFiniteNumber(value);
+  if (ratio === null) return 0;
+  return clampNumber(ratio, 0, MAX_ROW_OFFSET_RATIO);
+}
+
+export function normalizeScrollLeft(value: unknown): number | null {
+  const scrollLeft = getFiniteNumber(value);
+  if (scrollLeft === null || scrollLeft < 0) return null;
+  return scrollLeft;
 }
 
 export function parseLineNumberFromHash(
@@ -91,7 +168,7 @@ function parseSavedScrollAnchor(raw: string | null): SavedScrollAnchor | null {
     return {
       version: SCROLL_ANCHOR_STORAGE_VERSION,
       yIndex,
-      rowOffsetRatio: clampNumber(rowOffsetRatio, 0, MAX_ROW_OFFSET_RATIO),
+      rowOffsetRatio: clampRowOffsetRatio(rowOffsetRatio),
     };
   } catch {
     return null;
@@ -136,6 +213,7 @@ export function buildScrollAnchor(
   scrollOffset: number,
   yIndexes: number[],
   rowHeight: number,
+  viewMode: string = "matrix",
 ): SavedScrollAnchor | null {
   if (
     !Number.isFinite(scrollOffset) ||
@@ -146,20 +224,28 @@ export function buildScrollAnchor(
     return null;
   }
 
-  const listIndex = clampNumber(
+  const virtualRowCount = getVirtualRowCount(yIndexes.length, viewMode);
+  if (virtualRowCount <= 0) return null;
+
+  const virtualRowIndex = clampNumber(
     Math.floor(scrollOffset / rowHeight),
     0,
-    yIndexes.length - 1,
+    virtualRowCount - 1,
   );
+  const listIndexes = getListIndexesForVirtualRow(
+    virtualRowIndex,
+    yIndexes.length,
+    viewMode,
+  );
+  const listIndex = listIndexes[0];
+  if (listIndex === undefined) return null;
   const yIndex = yIndexes[listIndex];
   if (typeof yIndex !== "number" || !Number.isFinite(yIndex) || yIndex < 0) {
     return null;
   }
 
-  const rowOffsetRatio = clampNumber(
-    (scrollOffset - listIndex * rowHeight) / rowHeight,
-    0,
-    MAX_ROW_OFFSET_RATIO,
+  const rowOffsetRatio = clampRowOffsetRatio(
+    (scrollOffset - virtualRowIndex * rowHeight) / rowHeight,
   );
 
   return {
@@ -173,6 +259,7 @@ export function resolveScrollOffsetFromAnchor(
   anchor: SavedScrollAnchor,
   yIndexes: number[],
   rowHeight: number,
+  viewMode: string = "matrix",
 ): number | null {
   if (!Number.isFinite(rowHeight) || rowHeight <= 0 || yIndexes.length === 0) {
     return null;
@@ -185,7 +272,10 @@ export function resolveScrollOffsetFromAnchor(
       nextIndex === -1 ? yIndexes.length - 1 : Math.max(0, nextIndex - 1);
   }
 
-  return listIndex * rowHeight + anchor.rowOffsetRatio * rowHeight;
+  const virtualRowIndex = isGalleryViewMode(viewMode)
+    ? getVirtualRowIndexForListIndex(listIndex, viewMode)
+    : listIndex;
+  return virtualRowIndex * rowHeight + anchor.rowOffsetRatio * rowHeight;
 }
 
 function getSeedString(value: unknown): string | null {
@@ -204,6 +294,23 @@ export function getXLabel(column: RunGridXColumn | null | undefined): string {
   const zh =
     raw && typeof raw.zh === "string" ? getNonEmptyString(raw.zh) : null;
   return zh ?? "";
+}
+
+export function getLocalizedXLabel(
+  column: RunGridXColumn | null | undefined,
+  locale: string,
+): string {
+  const raw = column?.description;
+  const preferEnglish = locale.toLowerCase().startsWith("en");
+  const primary = preferEnglish ? raw?.en : raw?.zh;
+  const secondary = preferEnglish ? raw?.zh : raw?.en;
+  const primaryLabel =
+    typeof primary === "string" ? getNonEmptyString(primary) : null;
+  if (primaryLabel) return primaryLabel;
+  const secondaryLabel =
+    typeof secondary === "string" ? getNonEmptyString(secondary) : null;
+  if (secondaryLabel) return secondaryLabel;
+  return getNonEmptyString(column?.type) ?? "";
 }
 
 export function pickBestVariants(
@@ -399,4 +506,135 @@ export function parseDialogImagePayload(raw: unknown): VariantSources | null {
   }
 
   return parseVariantSources(raw.image);
+}
+
+export function parseSceneIndexFromSearch(
+  rawSearch: string,
+  xColumns: ReadonlyArray<RunGridXColumn>,
+): number | null {
+  if (xColumns.length === 0) return null;
+
+  const params = new URLSearchParams(rawSearch);
+  const scene = params.get("scene");
+  const x = params.get("x");
+  const rawValue = (scene ?? "").trim() || (x ?? "").trim();
+  if (rawValue.length === 0) return null;
+
+  if (/^\d+$/.test(rawValue)) {
+    const index = Number(rawValue);
+    if (
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      index >= xColumns.length
+    ) {
+      return null;
+    }
+    return index;
+  }
+
+  const colonIndex = rawValue.indexOf(":");
+  if (colonIndex > 0) {
+    const indexPart = rawValue.slice(0, colonIndex).trim();
+    const typePart = rawValue.slice(colonIndex + 1).trim();
+    if (/^\d+$/.test(indexPart) && typePart.length > 0) {
+      const index = Number(indexPart);
+      if (
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        index >= xColumns.length
+      ) {
+        return null;
+      }
+      const columnType = getNonEmptyString(xColumns[index]?.type);
+      if (
+        columnType !== null &&
+        columnType.toLowerCase() === typePart.toLowerCase()
+      ) {
+        return index;
+      }
+      return null;
+    }
+  }
+
+  const normalizedValue = rawValue.toLowerCase();
+  const typeMatches: number[] = [];
+  for (let i = 0; i < xColumns.length; i += 1) {
+    const columnType = getNonEmptyString(xColumns[i]?.type);
+    if (columnType !== null && columnType.toLowerCase() === normalizedValue) {
+      typeMatches.push(i);
+    }
+  }
+  if (typeMatches.length === 1) {
+    return typeMatches[0];
+  }
+
+  for (let i = 0; i < xColumns.length; i += 1) {
+    const description = xColumns[i]?.description;
+    if (!description) continue;
+    for (const candidate of [description.zh, description.en]) {
+      if (typeof candidate !== "string") continue;
+      if (candidate.trim().toLowerCase() === normalizedValue) {
+        return i;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function buildModelDetailUrl(
+  currentPathname: string,
+  currentSearch: string,
+  currentHash: string,
+  updates: {
+    lineNumber?: number | null;
+    sceneIndex?: number | null;
+  },
+): string {
+  let searchPart = currentSearch;
+
+  if (
+    typeof updates.sceneIndex === "number" &&
+    Number.isSafeInteger(updates.sceneIndex) &&
+    updates.sceneIndex >= 0
+  ) {
+    const params = new URLSearchParams(currentSearch);
+    params.set("scene", String(updates.sceneIndex));
+    params.delete("x");
+    const query = params.toString();
+    searchPart = query.length > 0 ? `?${query}` : "";
+  }
+
+  let hashPart = currentHash;
+  if (
+    typeof updates.lineNumber === "number" &&
+    Number.isSafeInteger(updates.lineNumber) &&
+    updates.lineNumber >= 1
+  ) {
+    hashPart = `#${encodeURIComponent(String(updates.lineNumber))}`;
+  }
+
+  return `${currentPathname}${searchPart}${hashPart}`;
+}
+
+export function resolveListIndexFromLineNumber(
+  lineNumber: number,
+  rowCount: number,
+): number | null {
+  if (
+    !Number.isSafeInteger(lineNumber) ||
+    lineNumber < 1 ||
+    lineNumber > rowCount
+  ) {
+    return null;
+  }
+  return lineNumber - 1;
+}
+
+export function resolveLineNumberFromYIndex(
+  yIndex: number,
+  yIndexes: readonly number[],
+): number | null {
+  const listIndex = yIndexes.indexOf(yIndex);
+  return listIndex < 0 ? null : listIndex + 1;
 }

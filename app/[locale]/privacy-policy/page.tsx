@@ -34,9 +34,9 @@ export default async function PrivacyPolicyPage({
   const content = locale === "en" ? privacyEn : privacyZh;
 
   return (
-    <main className="h-full w-full overflow-y-auto">
-      <div className="container mx-auto px-4 py-12 md:py-24">
-        <div className="prose-custom max-w-3xl mx-auto">
+    <main className="h-full w-full overflow-y-auto overflow-x-hidden">
+      <div className="container mx-auto pt-8 md:pt-16 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:pb-[calc(4rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+        <div className="prose-custom mx-auto max-w-3xl min-w-0">
           <ReactMarkdown>{content}</ReactMarkdown>
         </div>
       </div>

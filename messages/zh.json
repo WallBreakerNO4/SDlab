@@ -38,7 +38,24 @@
     "clearCache": "清除图片缓存",
     "cacheCleared": "图片缓存已清除，正在刷新...",
     "logout": "退出登录",
-    "toggleTheme": "切换主题"
+    "toggleTheme": "切换主题",
+    "promptCodex": "Prompt 法典",
+    "openMenu": "打开导航菜单",
+    "closeMenu": "关闭导航菜单",
+    "mobileMenuTitle": "导航菜单",
+    "mobileMenuDescription": "浏览页面与调整站点偏好",
+    "home": "首页",
+    "about": "关于",
+    "privacy": "隐私权政策",
+    "language": "语言",
+    "languageZh": "中文",
+    "languageEn": "English",
+    "theme": "外观主题",
+    "navigationSection": "页面导航",
+    "preferencesSection": "偏好设置",
+    "accountSection": "账户",
+    "close": "关闭",
+    "mobileDesktopNotice": "本站针对电脑端优化，推荐使用电脑访问；手机端同样可正常使用"
   },
   "home": {
     "badge": "Stable Diffusion Research",
@@ -47,7 +64,7 @@
     "subtitle": "系统化的 Stable Diffusion 模型画风评估平台。通过可复现的测试与画风组合实验，展示可对比的画风实验。",
     "modelsSection": "模型目录",
     "modelsDescription": "浏览最近收录的模型评测与风格网格",
-    "modelsCount": "{count} Models Found",
+    "modelsCount": "{count} 个模型",
     "errorTitle": "加载失败",
     "errorDescription": "请查看终端日志或 Network 面板定位首页数据链路错误。",
     "emptyTitle": "暂无模型",
@@ -64,7 +81,17 @@
     "github": "使用 GitHub 登录",
     "google": "使用 Google 登录",
     "microsoft": "使用 Microsoft 登录",
-    "redirecting": "正在跳转…"
+    "redirecting": "正在跳转…",
+    "dismissError": "关闭提示",
+    "errors": {
+      "authNotConfigured": "当前环境尚未配置登录功能。",
+      "oauthCancelled": "登录已取消，你可以在准备好后重新尝试。",
+      "oauthCallbackFailed": "登录未完成，请重新尝试。",
+      "oauthStartFailed": "登录启动失败，请稍后重试。",
+      "providerStartFailed": "{provider} 登录启动失败，请稍后重试。",
+      "generic": "登录失败，请稍后重试。",
+      "signOutFailed": "退出登录失败，请稍后重试。"
+    }
   },
   "modelDetail": {
     "breadcrumbHome": "首页",
@@ -82,7 +109,13 @@
     "collapseDescription": "收起模型简介",
     "descriptionRegionLabel": "模型简介全文",
     "guide": "使用指南",
-    "inProgressBanner": "该模型仍在评测中，完整结果请耐心等待；可先浏览已生成的部分结果。"
+    "inProgressBanner": "该模型仍在评测中，完整结果请耐心等待；可先浏览已生成的部分结果。",
+    "statusInProgress": "评测中",
+    "statusComplete": "已完结",
+    "backHome": "返回首页",
+    "openModelInfo": "查看模型详情",
+    "infoButton": "详情",
+    "closeInfo": "关闭模型详情"
   },
   "virtualGrid": {
     "toolsLabel": "工具",
@@ -116,11 +149,68 @@
     "copyCommonPrompt": "复制 Common Prompt",
     "copiedArtist": "已复制 Artist",
     "copiedCommonPrompt": "已复制 Common Prompt",
-    "copyFailed": "复制失败",
+    "copyFailed": "复制失败，请手动复制",
     "rowRangeError": "行号必须在 1 到 {max} 之间",
     "searchShortcut": "按 / 搜索",
     "searchActiveLabel": "搜索进行中",
-    "hiddenColumnsLabel": "已隐藏列"
+    "hiddenColumnsLabel": "已隐藏列",
+    "viewModeLabel": "视图模式",
+    "singleColumnView": "单列",
+    "matrixView": "矩阵",
+    "sceneSelectorLabel": "当前场景",
+    "prevScene": "上一场景",
+    "nextScene": "下一场景",
+    "mobileBarLabel": "模型浏览快捷操作",
+    "mobileSceneAction": "场景",
+    "mobileSearchAction": "搜索",
+    "mobileFavoritesAction": "收藏",
+    "mobileToolsAction": "工具",
+    "mobileGalleryView": "画廊",
+    "mobileMatrixView": "矩阵",
+    "switchToGalleryLabel": "切换到画廊视图",
+    "switchToMatrixLabel": "切换到矩阵视图",
+    "compactSizeSmall": "3列",
+    "compactSizeMedium": "2列",
+    "compactSizeLarge": "大图",
+    "compactMatrixHint": "{count} 场景 · 可横滑",
+    "drawerDescription": "切换场景、搜索画师串、按行号跳转或查看收藏",
+    "drawerSceneTitle": "选择场景",
+    "drawerSearchTitle": "搜索画师串",
+    "drawerFavoritesTitle": "收藏的画师串",
+    "drawerToolsTitle": "网格工具",
+    "drawerTabTools": "工具",
+    "drawerTabSearch": "搜索",
+    "drawerTabFavorites": "收藏",
+    "drawerTabScene": "场景",
+    "searchResultsLabel": "搜索结果",
+    "searchResultsTruncated": "仅显示前 {shown} / {total} 条匹配，请输入更精确关键词",
+    "jumpRangeHint": "输入 1 - {max} 之间的行号",
+    "jumpQuickStart": "首行 #1",
+    "jumpQuickMiddle": "中间 #{line}",
+    "jumpQuickEnd": "末行 #{line}",
+    "targetRowHighlighted": "已定位到第 {line} 行",
+    "mobileFavoritesLoginHint": "登录后即可查看并快速跳转到收藏的画师串",
+    "mobileFavoritesLoginAction": "登录查看收藏",
+    "artistColumnHeader": "画师",
+    "expandPromptSummary": "展开完整画师串",
+    "collapsePromptSummary": "收起画师串",
+    "expandPromptShort": "展开",
+    "collapsePromptShort": "收起",
+    "viewFullPrompt": "查看完整画师串",
+    "fullPromptTitle": "行 #{line} 完整画师串",
+    "copyPrompt": "复制画师串",
+    "imageSizeLabel": "图片尺寸",
+    "imageSizeSmall": "小",
+    "imageSizeMedium": "中",
+    "imageSizeLarge": "大",
+    "imageSizeSmallAria": "小图尺寸",
+    "imageSizeMediumAria": "默认图片尺寸",
+    "imageSizeLargeAria": "大图尺寸",
+    "retry": "重试",
+    "retrying": "重试中...",
+    "imageLoadFailed": "图片加载失败",
+    "retryRowAria": "重试加载第 {line} 行",
+    "retryImageAria": "重试加载图片"
   },
   "cellDialog": {
     "title": "单元格预览",
@@ -142,28 +232,78 @@
     "collapse": "收起",
     "expand": "展开",
     "inProgress": "评测中",
-    "scrollLeft": "Scroll left",
-    "scrollRight": "Scroll right"
+    "scrollLeft": "上一张缩略图",
+    "scrollRight": "下一张缩略图",
+    "previewImageLabel": "预览 {name} 示例图 {index}/{total}",
+    "thumbsIndicator": "{current} / {total}",
+    "thumbsRegionLabel": "{name} 示例缩略图",
+    "closePreview": "关闭预览",
+    "enterDetail": "查看评测详情",
+    "goToThumb": "切换到第 {index} 张示例图"
   },
   "prompts": {
     "title": "Prompt 法典 — SD Style Lab",
     "description": "浏览结构化 prompt 标签，选择并复制用于生图。支持 NovelAI 和 ComfyUI 格式。",
+    "headerTitle": "Prompt 法典",
     "searchPlaceholder": "搜索标签或名称...",
+    "clearSearch": "清除搜索",
+    "openToc": "打开目录",
+    "tocTitle": "目录",
+    "expandSection": "展开章节",
+    "collapseSection": "折叠章节",
+    "openSettings": "打开设置",
+    "openSearch": "搜索",
+    "closeSearch": "关闭搜索",
+    "clearAndCollapseSearch": "清除并收起搜索",
+    "settingsTitle": "设置",
+    "settingsDescription": "调整搜索、匹配与权重选项。",
+    "close": "关闭",
+    "toggleTheme": "切换主题",
     "loading": "加载中...",
+    "loadError": "加载失败",
+    "retry": "重试",
     "noResults": "无匹配结果",
     "noEntries": "无条目",
     "copySuccess": "已复制 prompt",
+    "copy": "复制",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
     "modelLabel": "目标模型",
+    "targetModelHint": "决定复制格式与可用的权重模式。",
     "fileLabel": "选择法典",
+    "filterScopeLabel": "搜索范围",
     "filterScopeAll": "全部",
     "filterScopeName": "名称",
     "filterScopeTag": "标签",
+    "filterModeLabel": "匹配方式",
     "filterExact": "精确",
     "filterFuzzy": "模糊",
     "matchCount": "{current}/{total}",
     "nextMatch": "下一个匹配",
     "prevMatch": "上一个匹配",
+    "weightMode": "权重模式",
+    "weightModeDefault": "默认",
+    "weightModeAnima": "Anima",
+    "weightModeAnimaHelp": "Anima 模式下复制和显示时会对所有权重进行平方计算（weight²），与 Anima 系列模型的生图行为一致。",
+    "weightModeComfyOnly": "权重模式仅适用于 ComfyUI。",
+    "tagsLabel": "标签",
+    "placeholderWarning": "此条目包含占位符，复制前请确认已替换",
+    "variantsLabel": "变体",
+    "charactersTitle": "多角色",
+    "characterCount": "{count} 个角色",
     "characterBlock": "角色 {id}",
+    "choiceLabel": "选择",
+    "choiceSelectPlaceholder": "选择...",
+    "choicePlaceholderNoSelection": "不选",
+    "choiceDoNotInclude": "(不添加)",
+    "choiceDoNotIncludeDescription": "不添加任何 tag",
+    "choiceEmpty": "(空)",
+    "choiceViewAllTitle": "所有选项",
+    "choiceOptionLabel": "选项 {index}",
+    "choiceSelected": "已选中",
+    "viewAllOptions": "查看全部选项",
+    "tagPlaceholderHelp": "此 tag 为占位符，请替换为实际内容",
+    "tagWeight": "权重: {weight}",
     "loginGateTitle": "登录以浏览提示词法典",
     "loginGateDescription": "登录后可浏览结构化提示词标签，选择并复制用于 NovelAI 和 ComfyUI 图像生成。",
     "loginGateButton": "登录 / 注册"
@@ -207,5 +347,80 @@
     ,"jumpToModelRow": "跳转到 {model} 的第 {row} 行"
     ,"modelInProgress": "评测中"
     ,"comparisonInProgressNote": "评测中的模型暂不参与对比，完结后自动加入。"
+    ,"mobileBrowseModeLabel": "浏览方式"
+    ,"mobileSingleModelMode": "单模型浏览"
+    ,"mobileStatsSummary": "{favoritesCount} 条收藏 · {modelsCount} 个已完结评测"
+    ,"mobileSelectModel": "切换评测模型"
+    ,"mobileActiveModelLabel": "当前评测"
+    ,"mobileNoCompletedModels": "暂无已完结评测可展示，评测完结后将自动加入。"
+    ,"mobileViewSceneDetails": "查看全部场景"
+    ,"mobileOpenImage": "打开全屏查看：{label}"
+    ,"previousSlide": "上一张图片"
+    ,"nextSlide": "下一张图片"
+    ,"lineNumberBadge": "第 {line} 行"
+    ,"sceneGroupProgress": "场景 {current} / {total}"
+    ,"sceneJumpNavLabel": "场景目录"
+    ,"detailNoScenes": "暂无可展示的场景图片。"
+    ,"viewerOpenModelRow": "前往模型第 {line} 行"
+    ,"mobilePairCompareMode": "双模型对比"
+    ,"mobileMatrixMode": "完整矩阵"
+    ,"mobileSingleModelShort": "单模型"
+    ,"mobilePairCompareShort": "双模型"
+    ,"mobileMatrixShort": "矩阵"
+    ,"mobilePairModelALabel": "模型 A"
+    ,"mobilePairModelBLabel": "模型 B"
+    ,"mobilePairSelectModelA": "选择模型 A"
+    ,"mobilePairSelectModelB": "选择模型 B"
+    ,"mobilePairSwapModels": "互换两个对比模型"
+    ,"mobilePairNeedTwoModels": "至少需要 2 个已完结评测才能进行双模型并排对比。"
+    ,"mobileOpenImageWithModel": "打开全屏查看：{label}（{model}）"
+    ,"syncModeHelpClose": "关闭帮助说明"
+  }
+  ,"imageViewer": {
+    "close": "关闭",
+    "previous": "上一张",
+    "next": "下一张",
+    "previousScene": "上一场景",
+    "nextScene": "下一场景",
+    "previousArtist": "上一画师",
+    "nextArtist": "下一画师",
+    "previousBatch": "上一张图",
+    "nextBatch": "下一张图",
+    "axisSwitchLabel": "切换导航方向",
+    "axisScene": "固定画师 · 切场景",
+    "axisArtist": "固定场景 · 切画师",
+    "sceneSummary": "场景 {index}/{total}",
+    "artistSummary": "画师 {index}/{total}",
+    "batchSummary": "图片 {index}/{total}",
+    "showInfo": "显示信息",
+    "hideInfo": "隐藏信息",
+    "loading": "加载中...",
+    "lockedDescription": "登录后即可查看这张图片",
+    "loginToView": "登录查看",
+    "pending": "待生成",
+    "empty": "缺失",
+    "error": "加载失败",
+    "stageAriaLabel": "图片预览区域",
+    "zoomControlsLabel": "缩放控制",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "zoomReset": "重置缩放",
+    "zoomLevel": "{percent}%",
+    "infoPanelTitle": "图片信息",
+    "closeInfo": "关闭信息面板",
+    "artistPromptLabel": "Artist Prompt",
+    "commonPromptLabel": "Common Prompt",
+    "copyArtistPrompt": "复制 Artist Prompt",
+    "copyCommonPrompt": "复制 Common Prompt",
+    "copyFailed": "复制失败，请手动复制",
+    "sceneLabel": "场景",
+    "artistLabel": "画师",
+    "batchLabel": "批次",
+    "promptHashLabel": "Prompt Hash",
+    "formatLabel": "格式",
+    "downloading": "下载中...",
+    "downloadFailed": "原图下载失败，请稍后重试。",
+    "downloadUnauthorized": "当前授权已失效或无权下载该图片，请重新登录或刷新后重试。",
+    "downloadLoginRequired": "请先登录后再下载受限图片。"
   }
 }

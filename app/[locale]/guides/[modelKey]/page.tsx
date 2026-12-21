@@ -91,9 +91,9 @@ export default async function ModelGuidePage({
   const guide = guideIndex[modelKey]?.[resolvedLocale];
   if (!guide) notFound();
   return (
-    <main className="h-full w-full overflow-y-auto">
-      <div className="container mx-auto px-4 py-12 md:py-24">
-        <article className="prose-custom mx-auto max-w-3xl">
+    <main className="h-full w-full overflow-y-auto overflow-x-hidden">
+      <div className="container mx-auto pt-8 md:pt-16 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:pb-[calc(4rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+        <article className="prose-custom mx-auto max-w-3xl min-w-0">
           <h1>{guide.title}</h1>
           <ReactMarkdown components={guideMarkdownComponents}>
             {guide.content}

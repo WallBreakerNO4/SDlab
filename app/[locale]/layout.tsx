@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, JetBrains_Mono } from "next/font/google";
 import { cookies } from "next/headers";
 import Script from "next/script";
@@ -12,6 +12,7 @@ import "../globals.css";
 
 import { AuthProvider } from "@/components/auth-provider";
 import { JsonLdWebsite } from "@/components/json-ld";
+import { MobileDesktopNotice } from "@/components/mobile-desktop-notice";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { UserPreferencesProvider } from "@/components/user-preferences-provider";
@@ -60,6 +61,12 @@ export const metadata: Metadata = {
     apple: "/favicon/apple-touch-icon.png",
   },
   manifest: "/favicon/site.webmanifest",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export function generateStaticParams() {
@@ -159,7 +166,18 @@ export default async function LocaleLayout({
                   <div className="min-h-0 flex-1">{children}</div>
                   <SiteFooter />
                 </div>
-                <Toaster position="bottom-left" />
+                <MobileDesktopNotice />
+                <Toaster
+                  position="bottom-left"
+                  offset={{
+                    top: "calc(env(safe-area-inset-top) + 3.5rem)",
+                    bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+                  }}
+                  mobileOffset={{
+                    top: "calc(env(safe-area-inset-top) + 3.5rem)",
+                    bottom: "calc(env(safe-area-inset-bottom) + 1rem)",
+                  }}
+                />
               </UserPreferencesProvider>
             </AuthProvider>
           </ThemeProvider>

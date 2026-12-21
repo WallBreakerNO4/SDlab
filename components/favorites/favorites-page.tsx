@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
-  Info,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -16,16 +15,8 @@ import { useAuth } from "@/components/auth-provider";
 import { AuthLoginDialog } from "@/components/auth-login-dialog";
 import { BlurhashCanvas } from "@/components/comfyui/blurhash-canvas";
 import { GridImage } from "@/components/comfyui/grid-image";
-import { useRenderableVariantSource } from "@/components/comfyui/use-renderable-variant-source";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -35,12 +26,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -48,9 +33,11 @@ import {
 } from "@/components/ui/tooltip";
 import { Link } from "@/i18n/navigation";
 import { useUserPreferences } from "@/components/user-preferences-provider";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { deleteStyleFavorite } from "@/lib/style-favorites";
 import {
   flattenRowSlides,
+  getCompleteModels,
   getVisibleModels,
   hasInProgressModels,
   mergeComparisonFavorites,
@@ -77,13 +64,48 @@ import {
   getSceneColumnDescription,
   getShiftWheelDelta,
   getComparisonSyncModePersistenceValue,
-  getComparisonSyncModeToggleValue,
-  getVariantBoundValue,
-  isComparisonSyncMode,
   resolveComparisonSyncMode,
   wrapSlideIndex,
   type ComparisonSyncMode,
 } from "./comparison-matrix-utils";
+import { ComparisonSyncControls } from "./comparison-sync-controls";
+import {
+  FavoritesFullscreenViewer,
+  type FavoritesViewerSlideData,
+} from "./favorites-fullscreen-viewer";
+import {
+  collectComparisonSceneXIndexes,
+  collectReadyRowsByRunDir,
+  createInitialComparisonSyncIndexState,
+  getActiveMobileModels,
+  isFavoritesMobileWidth,
+  makeComparisonCellKey,
+  mergeComparisonSliceWindow,
+  mergeCoveredComparisonCells,
+  readStoredMobilePairModels,
+  readStoredMobileSelectedModel,
+  resolveComparisonSyncRawIndex,
+  resolveSelectedPairModelRunDirs,
+  resolveSelectedSingleModelRunDir,
+  selectPairModelRunDir,
+  shiftComparisonSyncIndexState,
+  swapPairModelRunDirs,
+  transitionComparisonSyncIndexState,
+  writeStoredMobilePairModels,
+  writeStoredMobileSelectedModel,
+  type FavoritesMobileBrowseMode,
+  type FavoritesMobilePairRunDirs,
+} from "./mobile-browse-types";
+import {
+  MOBILE_MATRIX_HEADER_HEIGHT,
+  MOBILE_MATRIX_MODEL_COLUMN_WIDTH,
+  MOBILE_MATRIX_NARROW_PROMPT_WIDTH,
+  MOBILE_MATRIX_ROW_HEIGHT,
+  MOBILE_MATRIX_WIDE_PROMPT_WIDTH,
+  MobileComparisonMatrix,
+} from "./mobile-comparison-matrix";
+import { MobilePairComparisonFavorites } from "./mobile-pair-comparison-favorites";
+import { MobileSingleModelFavorites } from "./mobile-single-model-favorites";
 
 const HIDDEN_MODELS_KEY = "sdlab:favorites:hidden-models";
 const SYNC_MODE_KEY = "sdlab:favorites:sync-mode";
@@ -126,6 +148,18 @@ function formatTime(iso: string, locale: string) {
       }).format(value);
 }
 
+type FavoritesViewerScrollSnapshot = {
+  target: "mobile" | "matrix";
+  top: number;
+  left: number;
+};
+
+type ComparisonSliceSnapshot = {
+  variantKey: string;
+  data: ComparisonSlice;
+  coveredCellKeys: Set<string>;
+};
+
 function ComparisonImage({
   state,
   slide,
@@ -142,7 +176,7 @@ function ComparisonImage({
   userId: string;
   onRefresh: () => Promise<ComparisonSlice["access"][number] | null>;
   alt: string;
-  onClick?: () => void;
+  onClick?: (triggerEl: HTMLButtonElement) => void;
   blurhash: string | null;
 }) {
   const t = useTranslations("styleFavorites");
@@ -177,7 +211,7 @@ function ComparisonImage({
     <button
       type="button"
       className="block h-full w-full cursor-zoom-in text-left transition-transform duration-500 ease-out group-hover:scale-[1.03]"
-      onClick={onClick}
+      onClick={(event) => onClick?.(event.currentTarget)}
       disabled={!onClick}
     >
       <GridImage
@@ -193,99 +227,6 @@ function ComparisonImage({
   );
 }
 
-function ComparisonDialog({
-  open,
-  slide,
-  access,
-  userId,
-  onRefresh,
-  onOpenChange,
-  onPrevious,
-  onNext,
-  current,
-  total,
-  title,
-  blurhash,
-}: {
-  open: boolean;
-  slide: ComparisonSlide | null;
-  access: ComparisonSlice["access"][number] | null;
-  userId: string;
-  onRefresh: () => Promise<ComparisonSlice["access"][number] | null>;
-  onOpenChange: (open: boolean) => void;
-  onPrevious: () => void;
-  onNext: () => void;
-  current: number;
-  total: number;
-  title: string;
-  blurhash: string | null;
-}) {
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const { src, loading } = useRenderableVariantSource({
-    variants: open ? (slide?.item.display ?? null) : null,
-    currentUserId: userId,
-    grant: access?.grant ?? null,
-    privateProof: open ? (slide?.item.private_key_proof ?? null) : null,
-    onRefreshViewAccess: onRefresh,
-  });
-  const isLoaded = src !== null && loadedSrc === src;
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] max-w-5xl overflow-auto p-4">
-        <DialogHeader className="sr-only">
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{title}</DialogDescription>
-        </DialogHeader>
-        <div className="relative flex min-h-[55vh] items-center justify-center rounded bg-black">
-          {blurhash ? (
-            <BlurhashCanvas
-              blurhash={blurhash}
-              className={`absolute inset-0 h-full w-full object-cover blur-md transition-opacity duration-500 ${isLoaded ? "opacity-0" : "opacity-100"}`}
-            />
-          ) : null}
-          {src ? (
-            <img
-              src={src}
-              alt={title}
-              className={`relative z-10 max-h-[76vh] max-w-full object-contain transition-opacity duration-500 ${isLoaded ? "opacity-100" : "opacity-0"}`}
-              onLoad={() => setLoadedSrc(src)}
-            />
-          ) : !blurhash ? (
-            <span className="text-sm text-white/70">
-              {loading ? "Loading..." : "-"}
-            </span>
-          ) : null}
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            aria-label="Previous image"
-            onClick={onPrevious}
-            disabled={total <= 1}
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            {total ? `${current + 1}/${total}` : "-"}
-          </span>
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            aria-label="Next image"
-            onClick={onNext}
-            disabled={total <= 1}
-          >
-            <ChevronRight className="size-4" />
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export default function FavoritesPage() {
   const t = useTranslations("styleFavorites");
   const { user } = useAuth();
@@ -293,8 +234,8 @@ export default function FavoritesPage() {
   if (!user) {
     return (
       <>
-        <div className="flex min-h-svh items-center justify-center">
-          <div className="flex max-w-sm flex-col items-center gap-4 px-4 text-center">
+        <main className="h-full min-h-0 overflow-x-hidden overflow-y-auto px-4 py-6">
+          <div className="mx-auto flex min-h-full max-w-md flex-col items-center justify-center gap-4 text-center">
             <div className="text-4xl" aria-hidden="true">
               ⭐
             </div>
@@ -302,11 +243,14 @@ export default function FavoritesPage() {
             <p className="text-sm text-muted-foreground">
               {t("loginGateDescription")}
             </p>
-            <Button onClick={() => setLoginDialogOpen(true)}>
+            <Button
+              className="min-h-11"
+              onClick={() => setLoginDialogOpen(true)}
+            >
               {t("loginGateButton")}
             </Button>
           </div>
-        </div>
+        </main>
         <AuthLoginDialog
           open={loginDialogOpen}
           onOpenChange={setLoginDialogOpen}
@@ -322,6 +266,7 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
   const locale = useLocale();
   const { showNsfw } = useUserPreferences();
   const rowVariantKey = showNsfw ? "nsfw" : "sfw";
+  const isMobileFromMediaQuery = useIsMobile();
   const [pages, setPages] = useState<
     import("@/lib/style-comparison").ComparisonCatalogPage[]
   >([]);
@@ -331,30 +276,67 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [start, setStart] = useState(0);
+  const [mainWidth, setMainWidth] = useState(0);
+  const [mobileStart, setMobileStart] = useState(0);
+  const [mobileBrowseMode, setMobileBrowseMode] =
+    useState<FavoritesMobileBrowseMode>("single");
+  const [selectedMobileRunDir, setSelectedMobileRunDir] = useState<
+    string | null
+  >(null);
+  const [selectedMobilePairRunDirs, setSelectedMobilePairRunDirs] = useState<
+    FavoritesMobilePairRunDirs | null
+  >(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [matrixViewport, setMatrixViewport] = useState({
     scrollLeft: 0,
     width: 1280,
     promptColumnWidth: DESKTOP_PROMPT_COLUMN_WIDTH,
   });
-  const [sliceSnapshot, setSliceSnapshot] = useState<{
-    variantKey: string;
-    data: ComparisonSlice;
-  } | null>(null);
-  const slice = getVariantBoundValue(sliceSnapshot, rowVariantKey);
+  const [sliceSnapshot, setSliceSnapshot] =
+    useState<ComparisonSliceSnapshot | null>(null);
   const [rows, setRows] = useState<Map<string, ComparisonRowState>>(new Map());
-  const [slideIndexes, setSlideIndexes] = useState<Map<string, number>>(
-    new Map(),
+  const [syncIndexState, setSyncIndexState] = useState(
+    createInitialComparisonSyncIndexState,
   );
   const [syncMode, setSyncMode] = useState<ComparisonSyncMode>("all");
   const [syncModeHydrated, setSyncModeHydrated] = useState(false);
-  const [columnIndexes, setColumnIndexes] = useState<Map<string, number>>(
-    new Map(),
-  );
-  const [allIndex, setAllIndex] = useState(0);
   const [dialog, setDialog] = useState<{ key: string; index: number } | null>(
     null,
   );
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const mobileScrollRef = useRef<HTMLDivElement | null>(null);
+  const viewerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const viewerScrollSnapshotRef =
+    useRef<FavoritesViewerScrollSnapshot | null>(null);
+  const mainObserverRef = useRef<ResizeObserver | null>(null);
+  const sliceSnapshotRef = useRef<ComparisonSliceSnapshot | null>(null);
+
+  const bindMainElement = useCallback((node: HTMLElement | null) => {
+    mainObserverRef.current?.disconnect();
+    mainObserverRef.current = null;
+    if (!node) return;
+    setMainWidth(node.clientWidth);
+    const observer = new ResizeObserver(() => setMainWidth(node.clientWidth));
+    observer.observe(node);
+    mainObserverRef.current = observer;
+  }, []);
+  useEffect(
+    () => () => {
+      mainObserverRef.current?.disconnect();
+      mainObserverRef.current = null;
+    },
+    [],
+  );
+
+  const isMobileLayout =
+    mainWidth > 0
+      ? isFavoritesMobileWidth(mainWidth)
+      : isMobileFromMediaQuery;
+  const isMobileMatrix = isMobileLayout && mobileBrowseMode === "matrix";
+  const usesMatrixView = !isMobileLayout || isMobileMatrix;
+  const activeModelColumnWidth = isMobileMatrix
+    ? MOBILE_MATRIX_MODEL_COLUMN_WIDTH
+    : MODEL_COLUMN_WIDTH;
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only preference after mount
@@ -379,6 +361,17 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
     setHidden(readHiddenModels());
   }, []);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only preference after mount
+    setSelectedMobileRunDir(readStoredMobileSelectedModel());
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only preference after mount
+    setSelectedMobilePairRunDirs(readStoredMobilePairModels());
+  }, []);
+  useEffect(() => {
+    sliceSnapshotRef.current = sliceSnapshot;
+  }, [sliceSnapshot]);
+  useEffect(() => {
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- reset async loading state for a new user session
     setLoading(true);
@@ -400,10 +393,51 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
   }, []);
 
   const favorites = useMemo(() => mergeComparisonFavorites(pages), [pages]);
+  const completeModels = useMemo(() => getCompleteModels(models), [models]);
   const hasInProgress = useMemo(() => hasInProgressModels(models), [models]);
   const visibleModels = useMemo(
     () => getVisibleModels(models, hidden),
     [models, hidden],
+  );
+  const activeSliceSnapshot =
+    sliceSnapshot?.variantKey === rowVariantKey ? sliceSnapshot : null;
+  const slice = activeSliceSnapshot?.data ?? null;
+  const coveredCellKeys = activeSliceSnapshot?.coveredCellKeys ?? null;
+  const effectiveSelectedRunDir = useMemo(
+    () => resolveSelectedSingleModelRunDir(completeModels, selectedMobileRunDir),
+    [completeModels, selectedMobileRunDir],
+  );
+  const selectedMobileModel = useMemo(
+    () =>
+      effectiveSelectedRunDir === null
+        ? null
+        : (completeModels.find(
+            (model) => model.run_dir === effectiveSelectedRunDir,
+          ) ?? null),
+    [completeModels, effectiveSelectedRunDir],
+  );
+  const resolvedPairRunDirs = useMemo(
+    () =>
+      resolveSelectedPairModelRunDirs(completeModels, selectedMobilePairRunDirs),
+    [completeModels, selectedMobilePairRunDirs],
+  );
+  const pairLeftModel = useMemo(
+    () =>
+      resolvedPairRunDirs[0] === null
+        ? null
+        : (completeModels.find(
+            (model) => model.run_dir === resolvedPairRunDirs[0],
+          ) ?? null),
+    [completeModels, resolvedPairRunDirs],
+  );
+  const pairRightModel = useMemo(
+    () =>
+      resolvedPairRunDirs[1] === null
+        ? null
+        : (completeModels.find(
+            (model) => model.run_dir === resolvedPairRunDirs[1],
+          ) ?? null),
+    [completeModels, resolvedPairRunDirs],
   );
   const horizontalWindow = useMemo(
     () =>
@@ -411,11 +445,11 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
         scrollLeft: matrixViewport.scrollLeft,
         viewportWidth: matrixViewport.width,
         promptColumnWidth: matrixViewport.promptColumnWidth,
-        modelColumnWidth: MODEL_COLUMN_WIDTH,
+        modelColumnWidth: activeModelColumnWidth,
         modelCount: visibleModels.length,
         overscan: 1,
       }),
-    [matrixViewport, visibleModels.length],
+    [activeModelColumnWidth, matrixViewport, visibleModels.length],
   );
   const activeModels = useMemo(
     () =>
@@ -429,7 +463,48 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
     () => favorites.slice(start, start + VISIBLE_ROWS),
     [favorites, start],
   );
+  const mobileFavorites = useMemo(
+    () => favorites.slice(mobileStart, mobileStart + VISIBLE_ROWS),
+    [favorites, mobileStart],
+  );
+  const mobileActiveModels = useMemo(
+    () =>
+      mobileBrowseMode === "matrix"
+        ? activeModels
+        : getActiveMobileModels(
+            mobileBrowseMode,
+            completeModels,
+            visibleModels,
+            effectiveSelectedRunDir,
+            resolvedPairRunDirs,
+          ),
+    [
+      activeModels,
+      completeModels,
+      effectiveSelectedRunDir,
+      mobileBrowseMode,
+      resolvedPairRunDirs,
+      visibleModels,
+    ],
+  );
+  const targetModels = isMobileLayout ? mobileActiveModels : activeModels;
+  const targetFavorites = usesMatrixView ? visibleFavorites : mobileFavorites;
+  const slideIndexesRecord = useMemo(
+    () => Object.fromEntries(syncIndexState.slideIndexes),
+    [syncIndexState.slideIndexes],
+  );
+  const resolveSlideRawIndex = useCallback(
+    (cellKey: string, runDir: string) =>
+      resolveComparisonSyncRawIndex(syncIndexState, syncMode, cellKey, runDir),
+    [syncIndexState, syncMode],
+  );
 
+  useEffect(() => {
+    const maxStart = Math.max(0, favorites.length - 1);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clamp matrix window when favorites shrink
+    setStart((current) => Math.min(current, maxStart));
+    setMobileStart((current) => Math.min(current, maxStart));
+  }, [favorites.length]);
   useEffect(() => {
     if (!models.length) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- remove stale local model ids after catalog refresh
@@ -443,28 +518,52 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
     }
   }, [hidden]);
 
-  const updateMatrixViewport = useCallback((element: HTMLDivElement) => {
-    const promptColumnWidth =
-      element.clientWidth < 640
-        ? MOBILE_PROMPT_COLUMN_WIDTH
-        : DESKTOP_PROMPT_COLUMN_WIDTH;
-    setMatrixViewport((current) => {
-      const next = {
-        scrollLeft:
-          Math.floor(element.scrollLeft / MODEL_COLUMN_WIDTH) *
-          MODEL_COLUMN_WIDTH,
-        width: element.clientWidth,
-        promptColumnWidth,
-      };
-      return current.scrollLeft === next.scrollLeft &&
-        current.width === next.width &&
-        current.promptColumnWidth === next.promptColumnWidth
-        ? current
-        : next;
-    });
-  }, []);
+  const updateMatrixViewport = useCallback(
+    (element: HTMLDivElement) => {
+      if (isMobileMatrix) {
+        const promptColumnWidth =
+          element.clientWidth < 420
+            ? MOBILE_MATRIX_NARROW_PROMPT_WIDTH
+            : MOBILE_MATRIX_WIDE_PROMPT_WIDTH;
+        const scrollLeft =
+          Math.floor(element.scrollLeft / MOBILE_MATRIX_MODEL_COLUMN_WIDTH) *
+          MOBILE_MATRIX_MODEL_COLUMN_WIDTH;
+        setMatrixViewport((current) =>
+          current.scrollLeft === scrollLeft &&
+          current.width === element.clientWidth &&
+          current.promptColumnWidth === promptColumnWidth
+            ? current
+            : {
+                scrollLeft,
+                width: element.clientWidth,
+                promptColumnWidth,
+              },
+        );
+        return;
+      }
+      const promptColumnWidth =
+        element.clientWidth < 640
+          ? MOBILE_PROMPT_COLUMN_WIDTH
+          : DESKTOP_PROMPT_COLUMN_WIDTH;
+      const scrollLeft =
+        Math.floor(element.scrollLeft / MODEL_COLUMN_WIDTH) * MODEL_COLUMN_WIDTH;
+      setMatrixViewport((current) =>
+        current.scrollLeft === scrollLeft &&
+        current.width === element.clientWidth &&
+        current.promptColumnWidth === promptColumnWidth
+          ? current
+          : {
+              scrollLeft,
+              width: element.clientWidth,
+              promptColumnWidth,
+            },
+      );
+    },
+    [isMobileMatrix],
+  );
 
   useEffect(() => {
+    if (!usesMatrixView) return;
     const element = scrollRef.current;
     if (!element) return;
     const frame = requestAnimationFrame(() => updateMatrixViewport(element));
@@ -474,17 +573,27 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [updateMatrixViewport]);
+  }, [usesMatrixView, updateMatrixViewport]);
 
   const loadSlice = useCallback(
     async (signal?: AbortSignal) => {
-      if (!activeModels.length || !visibleFavorites.length) return;
+      if (!targetModels.length || !targetFavorites.length) return;
+      const requestedRunDirs = targetModels.map((model) => model.run_dir);
+      const currentSnapshot = sliceSnapshotRef.current;
+      const coveredCells =
+        currentSnapshot?.variantKey === rowVariantKey
+          ? currentSnapshot.coveredCellKeys
+          : null;
       setRows((current) => {
         const next = new Map(current);
-        for (const favorite of visibleFavorites) {
-          for (const model of activeModels) {
+        for (const favorite of targetFavorites) {
+          for (const model of targetModels) {
             const stateKey = `${rowVariantKey}|${favorite.style_key}|${model.run_dir}`;
-            if (!next.has(stateKey)) {
+            const cellKey = makeComparisonCellKey(
+              favorite.style_key,
+              model.run_dir,
+            );
+            if (!coveredCells?.has(cellKey) || !next.has(stateKey)) {
               next.set(stateKey, { status: "loading" });
             }
           }
@@ -492,11 +601,11 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
         return next;
       });
       try {
-        const styleKeys = visibleFavorites.map((item) => item.style_key);
+        const styleKeys = targetFavorites.map((item) => item.style_key);
         const modelChunks = Array.from(
-          { length: Math.ceil(activeModels.length / SLICE_MODEL_LIMIT) },
+          { length: Math.ceil(targetModels.length / SLICE_MODEL_LIMIT) },
           (_, index) =>
-            activeModels.slice(
+            targetModels.slice(
               index * SLICE_MODEL_LIMIT,
               (index + 1) * SLICE_MODEL_LIMIT,
             ),
@@ -520,16 +629,34 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
             ]),
           ),
         };
-        setSliceSnapshot({ variantKey: rowVariantKey, data: next });
+        setSliceSnapshot((current) => {
+          const previous =
+            current?.variantKey === rowVariantKey ? current : null;
+          const merged = mergeComparisonSliceWindow(
+            previous?.data ?? null,
+            next,
+            styleKeys,
+            requestedRunDirs,
+          );
+          return {
+            variantKey: rowVariantKey,
+            data: merged,
+            coveredCellKeys: mergeCoveredComparisonCells(
+              previous?.coveredCellKeys ?? null,
+              styleKeys,
+              requestedRunDirs,
+            ),
+          };
+        });
         setRows((current) => {
           const nextRows = new Map(current);
-          for (const favorite of visibleFavorites) {
+          for (const favorite of targetFavorites) {
             const placedRuns = new Set(
               (next.placements[favorite.style_key] ?? []).map(
                 (placement) => placement.run_dir,
               ),
             );
-            for (const model of activeModels) {
+            for (const model of targetModels) {
               if (!placedRuns.has(model.run_dir)) {
                 nextRows.set(
                   `${rowVariantKey}|${favorite.style_key}|${model.run_dir}`,
@@ -543,10 +670,12 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
         const accessByRun = new Map(
           next.access.map((item) => [item.run_dir, item]),
         );
-        const jobs = visibleFavorites.flatMap((favorite) =>
+        const jobs = targetFavorites.flatMap((favorite) =>
           (next.placements[favorite.style_key] ?? [])
             .filter((placement) =>
-              activeModels.some((model) => model.run_dir === placement.run_dir),
+              targetModels.some(
+                (model) => model.run_dir === placement.run_dir,
+              ),
             )
             .map((placement) => async () => {
               const stateKey = `${rowVariantKey}|${favorite.style_key}|${placement.run_dir}`;
@@ -577,8 +706,8 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
         if (signal?.aborted) return;
         setRows((current) => {
           const next = new Map(current);
-          for (const favorite of visibleFavorites) {
-            for (const model of activeModels) {
+          for (const favorite of targetFavorites) {
+            for (const model of targetModels) {
               next.set(
                 `${rowVariantKey}|${favorite.style_key}|${model.run_dir}`,
                 { status: "error" },
@@ -589,11 +718,10 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
         });
       }
     },
-    [activeModels, rowVariantKey, visibleFavorites],
+    [rowVariantKey, targetFavorites, targetModels],
   );
   useEffect(() => {
     const controller = new AbortController();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- schedule visible-window network loading
     void loadSlice(controller.signal);
     return () => controller.abort();
   }, [loadSlice, showNsfw]);
@@ -602,25 +730,187 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
     () => buildComparisonBlurhashLookup(slice?.placements ?? null),
     [slice],
   );
+  const visibleReadyRowsByRunDir = useMemo(
+    () =>
+      collectReadyRowsByRunDir(
+        rows,
+        rowVariantKey,
+        visibleModels.map((model) => model.run_dir),
+      ),
+    [rows, rowVariantKey, visibleModels],
+  );
 
   const shiftSlide = (key: string, runDir: string, delta: number) => {
-    if (syncMode === "all") {
-      setAllIndex((current) => current + delta);
-    } else if (syncMode === "column") {
-      setColumnIndexes((current) =>
-        new Map(current).set(runDir, (current.get(runDir) ?? 0) + delta),
-      );
-    } else {
-      setSlideIndexes((current) =>
-        new Map(current).set(key, (current.get(key) ?? 0) + delta),
-      );
-    }
+    setSyncIndexState((current) =>
+      shiftComparisonSyncIndexState(current, syncMode, key, runDir, delta),
+    );
   };
+  const captureViewerOrigin = useCallback(
+    (triggerEl: HTMLButtonElement | null) => {
+      viewerTriggerRef.current = triggerEl;
+      viewerScrollSnapshotRef.current = usesMatrixView
+        ? {
+            target: "matrix",
+            top: scrollRef.current?.scrollTop ?? 0,
+            left: scrollRef.current?.scrollLeft ?? 0,
+          }
+        : {
+            target: "mobile",
+            top: mobileScrollRef.current?.scrollTop ?? 0,
+            left: 0,
+          };
+    },
+    [usesMatrixView],
+  );
+  const restoreViewerScroll = useCallback(() => {
+    const snapshot = viewerScrollSnapshotRef.current;
+    if (!snapshot) return;
+    if (snapshot.target === "mobile") {
+      const container = mobileScrollRef.current;
+      if (container) container.scrollTop = snapshot.top;
+      return;
+    }
+    const container = scrollRef.current;
+    if (!container) return;
+    container.scrollTop = snapshot.top;
+    container.scrollLeft = snapshot.left;
+  }, []);
+  const handleViewerCloseAutoFocus = useCallback(
+    (event: Event) => {
+      event.preventDefault();
+      restoreViewerScroll();
+      const trigger = viewerTriggerRef.current;
+      requestAnimationFrame(() => {
+        restoreViewerScroll();
+        if (trigger?.isConnected) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
+    },
+    [restoreViewerScroll],
+  );
+  const handleSelectMobileModel = useCallback((runDir: string) => {
+    setSelectedMobileRunDir(runDir);
+    writeStoredMobileSelectedModel(runDir);
+    setMobileStart(0);
+    const container = mobileScrollRef.current;
+    if (container) container.scrollTop = 0;
+  }, []);
+  const handleSelectPairModel = useCallback(
+    (slot: 0 | 1, runDir: string) => {
+      const next = selectPairModelRunDir(
+        completeModels,
+        resolvedPairRunDirs,
+        slot,
+        runDir,
+      );
+      setSelectedMobilePairRunDirs(next);
+      writeStoredMobilePairModels(next);
+    },
+    [completeModels, resolvedPairRunDirs],
+  );
+  const handleSwapPairModels = useCallback(() => {
+    const next = swapPairModelRunDirs(completeModels, resolvedPairRunDirs);
+    setSelectedMobilePairRunDirs(next);
+    writeStoredMobilePairModels(next);
+  }, [completeModels, resolvedPairRunDirs]);
+  const handleMobileBrowseModeChange = useCallback(
+    (nextMode: FavoritesMobileBrowseMode) => {
+      setMobileBrowseMode(nextMode);
+      if (nextMode === "matrix") {
+        setStart(0);
+        const container = scrollRef.current;
+        if (container) {
+          container.scrollTop = 0;
+          container.scrollLeft = 0;
+        }
+        const width =
+          mainWidth > 0 ? mainWidth : (scrollRef.current?.clientWidth || 390);
+        const promptColumnWidth =
+          width < 420
+            ? MOBILE_MATRIX_NARROW_PROMPT_WIDTH
+            : MOBILE_MATRIX_WIDE_PROMPT_WIDTH;
+        setMatrixViewport({
+          scrollLeft: 0,
+          width,
+          promptColumnWidth,
+        });
+      } else {
+        setMobileStart(0);
+        const container = mobileScrollRef.current;
+        if (container) container.scrollTop = 0;
+      }
+    },
+    [mainWidth],
+  );
+  const handleMobileMatrixScroll = useCallback(
+    (element: HTMLDivElement) => {
+      setStart(
+        Math.max(
+          0,
+          Math.min(
+            Math.max(0, favorites.length - VISIBLE_ROWS),
+            Math.max(
+              0,
+              Math.floor(
+                (element.scrollTop - MOBILE_MATRIX_HEADER_HEIGHT) /
+                  MOBILE_MATRIX_ROW_HEIGHT,
+              ) - 1,
+            ),
+          ),
+        ),
+      );
+      updateMatrixViewport(element);
+    },
+    [favorites.length, updateMatrixViewport],
+  );
+  const handleOpenMobileViewer = useCallback(
+    (
+      favoriteKey: string,
+      runDir: string,
+      slideIndex: number,
+      triggerEl: HTMLButtonElement | null,
+    ) => {
+      captureViewerOrigin(triggerEl);
+      setDialog({ key: `${favoriteKey}|${runDir}`, index: slideIndex });
+    },
+    [captureViewerOrigin],
+  );
+  const handleSyncModeChange = useCallback(
+    (nextMode: ComparisonSyncMode) => {
+      if (nextMode === syncMode) return;
+      const firstFavorite = targetFavorites[0];
+      setSyncIndexState((current) =>
+        transitionComparisonSyncIndexState(current, syncMode, nextMode, {
+          firstStyleKey: firstFavorite?.style_key ?? null,
+          firstRunDir: targetModels[0]?.run_dir ?? null,
+          allRunDirs: completeModels.map((model) => model.run_dir),
+        }),
+      );
+      setSyncMode(nextMode);
+    },
+    [completeModels, syncMode, targetFavorites, targetModels],
+  );
+  const handleLoadMore = useCallback(() => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    fetchComparisonCatalog(nextCursor, 40)
+      .then((page) => {
+        setPages((current) => [...current, page]);
+        setNextCursor(page.next_cursor ?? null);
+      })
+      .catch(() => {})
+      .finally(() => setLoadingMore(false));
+  }, [loadingMore, nextCursor]);
   // 整列/全部模式下,表头场景描述跟随该列当前展示的 slide;取该列第一个已就绪的行来定位场景。
   const getSyncedHeaderXIndex = (runDir: string): number | null => {
     if (syncMode === "cell") return null;
-    const raw =
-      syncMode === "all" ? allIndex : (columnIndexes.get(runDir) ?? 0);
+    const raw = resolveComparisonSyncRawIndex(
+      syncIndexState,
+      syncMode,
+      "",
+      runDir,
+    );
     for (const favorite of visibleFavorites) {
       const state = rows.get(
         `${rowVariantKey}|${favorite.style_key}|${runDir}`,
@@ -632,6 +922,22 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
       }
     }
     return null;
+  };
+  const getMobileSyncedHeaderXIndex = (runDir: string): number | null => {
+    if (syncMode === "cell") return null;
+    const sceneXIndexes = collectComparisonSceneXIndexes(
+      visibleModels,
+      showNsfw,
+      visibleReadyRowsByRunDir,
+    );
+    if (!sceneXIndexes.length) return getSyncedHeaderXIndex(runDir);
+    const raw = resolveComparisonSyncRawIndex(
+      syncIndexState,
+      syncMode,
+      "",
+      runDir,
+    );
+    return sceneXIndexes[wrapSlideIndex(raw, sceneXIndexes.length)];
   };
   const toggleHidden = (runDir: string) =>
     setHidden((current) => {
@@ -661,41 +967,81 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
     const placement = (slice.placements[styleKey] ?? []).find(
       (item) => item.run_dir === runDir,
     );
-    const slide = slides[dialog.index] ?? null;
-    return {
+    const favorite =
+      favorites.find((item) => item.style_key === styleKey) ?? null;
+    const model = models.find((item) => item.run_dir === runDir) ?? null;
+    const modelName = model?.name ?? runDir;
+    const modelColumns = buildVisibleComparisonXColumns(
+      model?.x_columns ?? [],
+      showNsfw,
+    );
+    const viewerSlides: FavoritesViewerSlideData[] = slides.map((slide) => ({
+      id: `${styleKey}|${runDir}|${slide.xIndex}|${slide.batchIndex}`,
       slide,
-      slides,
+      alt: `${favorite?.label ?? styleKey} × ${modelName}`,
+      blurhash: placement
+        ? getComparisonBlurhash(
+            blurhashLookup,
+            runDir,
+            placement.y_index,
+            slide.xIndex,
+            slide.batchIndex,
+            slide.item.blurhash,
+          )
+        : null,
+      sceneDescription:
+        getSceneColumnDescription(modelColumns, slide.xIndex, locale) || null,
+      modelName,
+      runDir,
+      yIndex: placement ? placement.y_index : null,
+    }));
+    return {
+      slides: viewerSlides,
       access: slice.access.find((item) => item.run_dir === runDir) ?? null,
-      title: styleKey,
-      blurhash:
-        slide && placement
-          ? getComparisonBlurhash(
-              blurhashLookup,
-              runDir,
-              placement.y_index,
-              slide.xIndex,
-              slide.batchIndex,
-              slide.item.blurhash,
-            )
-          : null,
+      title: favorite?.label ?? styleKey,
     };
-  }, [blurhashLookup, dialog, rowVariantKey, rows, slice]);
+  }, [
+    blurhashLookup,
+    dialog,
+    favorites,
+    locale,
+    models,
+    rowVariantKey,
+    rows,
+    showNsfw,
+    slice,
+  ]);
 
   if (loading)
     return (
-      <main className="p-8 text-sm text-muted-foreground">{t("loading")}</main>
+      <main
+        ref={bindMainElement}
+        className="flex h-full min-h-0 items-center justify-center overflow-x-hidden overflow-y-auto p-8 text-center text-sm text-muted-foreground"
+      >
+        {t("loading")}
+      </main>
     );
   if (error)
     return (
-      <main className="p-8 text-sm text-muted-foreground">
+      <main
+        ref={bindMainElement}
+        className="flex h-full min-h-0 items-center justify-center overflow-x-hidden overflow-y-auto p-8 text-center text-sm text-muted-foreground"
+      >
         {t("loadFailed")}
       </main>
     );
   if (!favorites.length)
     return (
-      <main className="p-8 text-sm text-muted-foreground">{t("empty")}</main>
+      <main
+        ref={bindMainElement}
+        className="flex h-full min-h-0 items-center justify-center overflow-x-hidden overflow-y-auto p-8 text-center text-sm text-muted-foreground"
+      >
+        {t("empty")}
+      </main>
     );
 
+  // 全屏查看器内部通过 useRenderableVariantSource 传递当前 slide 的私有证明：
+  // privateProof: open ? (slide?.item.private_key_proof ?? null) : null
   const leftModelSpacer = horizontalWindow.startIndex * MODEL_COLUMN_WIDTH;
   const rightModelSpacer =
     (visibleModels.length - horizontalWindow.endIndex) * MODEL_COLUMN_WIDTH;
@@ -704,9 +1050,136 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
     visibleModels.length * MODEL_COLUMN_WIDTH;
 
   return (
-    <TooltipProvider delayDuration={300}>
-    <main className="flex h-full min-h-0 flex-col overflow-hidden px-3 py-4 sm:px-5 sm:py-5 lg:px-6">
-      <div className="flex w-full min-h-0 flex-1 flex-col gap-4">
+    <>
+      {isMobileLayout ? (
+        <main
+          ref={bindMainElement}
+          className="flex h-full min-h-0 w-full max-w-full flex-col overflow-hidden"
+        >
+          {mobileBrowseMode === "pair" ? (
+            <MobilePairComparisonFavorites
+              locale={locale}
+              userId={userId}
+              showNsfw={showNsfw}
+              favorites={favorites}
+              models={models}
+              completeModels={completeModels}
+              leftModel={pairLeftModel}
+              rightModel={pairRightModel}
+              onSelectPairModel={handleSelectPairModel}
+              onSwapPairModels={handleSwapPairModels}
+              browseMode={mobileBrowseMode}
+              onBrowseModeChange={handleMobileBrowseModeChange}
+              syncMode={syncMode}
+              syncModeHydrated={syncModeHydrated}
+              onSyncModeChange={handleSyncModeChange}
+              slice={slice}
+              rows={rows}
+              rowVariantKey={rowVariantKey}
+              coveredCellKeys={coveredCellKeys ?? undefined}
+              blurhashLookup={blurhashLookup}
+              resolveSlideRawIndex={resolveSlideRawIndex}
+              onShiftSlide={(favoriteKey, runDir, _slideCount, delta) => {
+                shiftSlide(
+                  makeComparisonCellKey(favoriteKey, runDir),
+                  runDir,
+                  delta,
+                );
+              }}
+              onOpenViewer={handleOpenMobileViewer}
+              onRemoveFavorite={(styleKey) => void removeFavorite(styleKey)}
+              hasMore={Boolean(nextCursor)}
+              onLoadMore={handleLoadMore}
+              loadingMore={loadingMore}
+              scrollContainerRef={mobileScrollRef}
+              onVisibleRangeChange={setMobileStart}
+            />
+          ) : mobileBrowseMode === "matrix" ? (
+            <MobileComparisonMatrix
+              locale={locale}
+              userId={userId}
+              showNsfw={showNsfw}
+              favorites={favorites}
+              visibleFavorites={visibleFavorites}
+              start={start}
+              models={models}
+              completeModels={completeModels}
+              visibleModels={visibleModels}
+              activeModels={activeModels}
+              hidden={hidden}
+              onToggleHidden={toggleHidden}
+              horizontalWindow={horizontalWindow}
+              promptColumnWidth={matrixViewport.promptColumnWidth}
+              browseMode={mobileBrowseMode}
+              onBrowseModeChange={handleMobileBrowseModeChange}
+              syncMode={syncMode}
+              syncModeHydrated={syncModeHydrated}
+              onSyncModeChange={handleSyncModeChange}
+              slice={slice}
+              rows={rows}
+              rowVariantKey={rowVariantKey}
+              coveredCellKeys={coveredCellKeys ?? undefined}
+              blurhashLookup={blurhashLookup}
+              resolveSlideRawIndex={resolveSlideRawIndex}
+              getSyncedHeaderXIndex={getMobileSyncedHeaderXIndex}
+              onShiftSlide={shiftSlide}
+              onOpenViewer={handleOpenMobileViewer}
+              onRemoveFavorite={(styleKey) => void removeFavorite(styleKey)}
+              hasMore={Boolean(nextCursor)}
+              onLoadMore={handleLoadMore}
+              loadingMore={loadingMore}
+              scrollContainerRef={scrollRef}
+              onScrollMatrix={handleMobileMatrixScroll}
+            />
+          ) : (
+            <MobileSingleModelFavorites
+              locale={locale}
+              userId={userId}
+              showNsfw={showNsfw}
+              favorites={favorites}
+              models={models}
+              completeModels={completeModels}
+              selectedModel={selectedMobileModel}
+              onSelectModel={handleSelectMobileModel}
+              browseMode={mobileBrowseMode}
+              onBrowseModeChange={handleMobileBrowseModeChange}
+              slice={slice}
+              rows={rows}
+              rowVariantKey={rowVariantKey}
+              coveredCellKeys={coveredCellKeys ?? undefined}
+              blurhashLookup={blurhashLookup}
+              slideIndexes={slideIndexesRecord}
+              onShiftSlide={(favoriteKey, runDir, slideCount, delta) => {
+                const cellKey = makeComparisonCellKey(favoriteKey, runDir);
+                setSyncIndexState((current) => {
+                  const nextSlideIndexes = new Map(current.slideIndexes);
+                  nextSlideIndexes.set(
+                    cellKey,
+                    wrapSlideIndex(
+                      (current.slideIndexes.get(cellKey) ?? 0) + delta,
+                      slideCount,
+                    ),
+                  );
+                  return { ...current, slideIndexes: nextSlideIndexes };
+                });
+              }}
+              onOpenViewer={handleOpenMobileViewer}
+              onRemoveFavorite={(styleKey) => void removeFavorite(styleKey)}
+              hasMore={Boolean(nextCursor)}
+              onLoadMore={handleLoadMore}
+              loadingMore={loadingMore}
+              scrollContainerRef={mobileScrollRef}
+              onVisibleRangeChange={setMobileStart}
+            />
+          )}
+        </main>
+      ) : (
+        <TooltipProvider delayDuration={300}>
+          <main
+            ref={bindMainElement}
+            className="flex h-full min-h-0 flex-col overflow-hidden px-3 py-4 sm:px-5 sm:py-5 lg:px-6 [@media(max-height:480px)]:overflow-y-auto"
+          >
+            <div className="flex w-full min-h-0 flex-1 flex-col gap-4">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
           <div className="min-w-0">
             <h1 className="text-lg font-semibold tracking-tight sm:text-xl">
@@ -717,54 +1190,12 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
             </p>
             {hasInProgress ? <ComparisonInProgressNote /> : null}
           </div>
-          <div className="flex items-center gap-2">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={getComparisonSyncModeToggleValue(
-                syncMode,
-                syncModeHydrated,
-              )}
-              onValueChange={(value) => {
-                if (isComparisonSyncMode(value)) setSyncMode(value);
-              }}
-              aria-label={t("syncMode")}
-              aria-busy={!syncModeHydrated}
-            >
-              <ToggleGroupItem value="cell" aria-label={t("syncModeCell")}>
-                {t("syncModeCell")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="column" aria-label={t("syncModeColumn")}>
-                {t("syncModeColumn")}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="all" aria-label={t("syncModeAll")}>
-                {t("syncModeAll")}
-              </ToggleGroupItem>
-            </ToggleGroup>
-            <HoverCard openDelay={200}>
-              <HoverCardTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-8 text-muted-foreground"
-                  aria-label={t("syncModeHelpTitle")}
-                >
-                  <Info className="size-4" aria-hidden="true" />
-                </Button>
-              </HoverCardTrigger>
-              <HoverCardContent align="end" className="w-72">
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs font-semibold">
-                    {t("syncModeHelpTitle")}
-                  </p>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {t("syncModeHelpDescription")}
-                  </p>
-                </div>
-              </HoverCardContent>
-            </HoverCard>
+          <div className="flex flex-wrap items-center gap-2">
+            <ComparisonSyncControls
+              syncMode={syncMode}
+              syncModeHydrated={syncModeHydrated}
+              onSyncModeChange={handleSyncModeChange}
+            />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm" className="gap-2">
@@ -806,18 +1237,7 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
               </DropdownMenuContent>
             </DropdownMenu>
             {nextCursor ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  fetchComparisonCatalog(nextCursor, 40)
-                    .then((page) => {
-                      setPages((current) => [...current, page]);
-                      setNextCursor(page.next_cursor ?? null);
-                    })
-                    .catch(() => {});
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={handleLoadMore}>
                 {t("loadMore")}
               </Button>
             ) : null}
@@ -855,7 +1275,7 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
             );
             updateMatrixViewport(event.currentTarget);
           }}
-          className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background [scrollbar-gutter:stable]"
+          className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background [scrollbar-gutter:stable] [@media(max-height:480px)]:min-h-[220px]"
         >
           <div
             className="grid"
@@ -944,27 +1364,36 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
                 </div>
                 <div className="border-b border-border/40" />
                 {activeModels.map((model) => {
-                  const key = `${favorite.style_key}|${model.run_dir}`;
-                  const placement = (
-                    slice?.placements[favorite.style_key] ?? []
-                  ).find((item) => item.run_dir === model.run_dir);
-                  const state = resolveComparisonRowState(
-                    slice === null || placement !== undefined,
-                    rows.get(`${rowVariantKey}|${key}`),
+                  const key = makeComparisonCellKey(
+                    favorite.style_key,
+                    model.run_dir,
                   );
+                  const modelSliceCovered =
+                    slice !== null && (coveredCellKeys?.has(key) ?? false);
+                  const placement = modelSliceCovered
+                    ? (slice?.placements[favorite.style_key] ?? []).find(
+                        (item) => item.run_dir === model.run_dir,
+                      )
+                    : undefined;
+                  const rawState = rows.get(`${rowVariantKey}|${key}`);
+                  const state =
+                    !modelSliceCovered && rawState?.status !== "error"
+                      ? ({ status: "loading" } satisfies ComparisonRowState)
+                      : resolveComparisonRowState(
+                          slice === null ||
+                            !modelSliceCovered ||
+                            placement !== undefined,
+                          rawState,
+                        );
                   const row = state.status === "ready" ? state.row : null;
                   const slides = flattenRowSlides(row);
-                  const rawIndex =
-                    syncMode === "all"
-                      ? allIndex
-                      : syncMode === "column"
-                        ? (columnIndexes.get(model.run_dir) ?? 0)
-                        : (slideIndexes.get(key) ?? 0);
+                  const rawIndex = resolveSlideRawIndex(key, model.run_dir);
                   const index = wrapSlideIndex(rawIndex, slides.length);
-                  const access =
-                    slice?.access.find(
-                      (item) => item.run_dir === model.run_dir,
-                    ) ?? null;
+                  const access = modelSliceCovered
+                    ? (slice?.access.find(
+                        (item) => item.run_dir === model.run_dir,
+                      ) ?? null)
+                    : null;
                   const slide = slides[index] ?? null;
                   const blurhash = placement
                     ? slide
@@ -1006,7 +1435,10 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
                           userId={userId}
                           onRefresh={async () => access}
                           alt={`${favorite.label} × ${modelName}`}
-                          onClick={() => setDialog({ key, index })}
+                          onClick={(triggerEl) => {
+                            captureViewerOrigin(triggerEl);
+                            setDialog({ key, index });
+                          }}
                           blurhash={blurhash}
                         />
                         {placement && rowJumpLabel ? (
@@ -1080,51 +1512,33 @@ function ComparisonWorkspace({ userId }: { userId: string }) {
               aria-hidden="true"
             />
           </div>
-        </div>
-        {dialogData ? (
-          <ComparisonDialog
-            open={!!dialog}
-            slide={dialogData.slide}
-            access={dialogData.access}
-            userId={userId}
-            onRefresh={async () => dialogData.access}
-            onOpenChange={(open) => {
-              if (!open) setDialog(null);
-            }}
-            current={dialog?.index ?? 0}
-            total={dialogData.slides.length}
-            title={dialogData.title}
-            blurhash={dialogData.blurhash}
-            onPrevious={() =>
-              setDialog((current) =>
-                current
-                  ? {
-                      ...current,
-                      index: wrapSlideIndex(
-                        current.index - 1,
-                        dialogData.slides.length,
-                      ),
-                    }
-                  : current,
-              )
-            }
-            onNext={() =>
-              setDialog((current) =>
-                current
-                  ? {
-                      ...current,
-                      index: wrapSlideIndex(
-                        current.index + 1,
-                        dialogData.slides.length,
-                      ),
-                    }
-                  : current,
-              )
-            }
-          />
-        ) : null}
-      </div>
-    </main>
-    </TooltipProvider>
+            </div>
+            </div>
+          </main>
+        </TooltipProvider>
+      )}
+      <FavoritesFullscreenViewer
+        open={Boolean(dialog && dialogData)}
+        onOpenChange={(open) => {
+          if (!open) setDialog(null);
+        }}
+        title={dialogData?.title ?? ""}
+        slides={dialogData?.slides ?? []}
+        currentIndex={
+          dialog && dialogData && dialogData.slides.length > 0
+            ? wrapSlideIndex(dialog.index, dialogData.slides.length)
+            : 0
+        }
+        onSelectIndex={(nextIndex) =>
+          setDialog((current) =>
+            current ? { ...current, index: nextIndex } : current,
+          )
+        }
+        currentUserId={userId}
+        access={dialogData?.access ?? null}
+        onRefreshViewAccess={async () => dialogData?.access ?? null}
+        onCloseAutoFocus={handleViewerCloseAutoFocus}
+      />
+    </>
   );
 }

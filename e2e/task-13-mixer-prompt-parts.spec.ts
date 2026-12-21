@@ -197,16 +197,29 @@ test.describe("task 13: Mixer prompt parts", () => {
       .getByRole("button", { name: /Collapse Tool Panel|收起工具面板/ })
       .click();
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("run-grid")).toHaveAttribute(
+      "data-view-mode",
+      "gallery",
+    );
     await page.getByTestId("run-grid-scroll").evaluate((element) => {
       element.scrollTop = 0;
     });
     await expect(bothRow).toBeVisible();
+    const bothGalleryCard = bothRow.getByTestId("run-grid-gallery-card");
+    await expect(bothGalleryCard).toBeVisible();
+    // 双列画廊卡片摘要优先显示 Artist Prompt。
+    await expect(
+      bothGalleryCard.getByTestId("run-grid-gallery-prompt"),
+    ).toContainText("artist-a");
+    await bothGalleryCard.getByTestId("run-grid-gallery-prompt").click();
 
-    const artistBox = await bothRow
-      .getByTestId("run-grid-artist-prompt")
+    const promptDialog = page.getByTestId("artist-prompt-dialog");
+    await expect(promptDialog).toBeVisible();
+    const artistBox = await promptDialog
+      .getByTestId("artist-prompt-dialog-artist")
       .boundingBox();
-    const commonBox = await bothRow
-      .getByTestId("run-grid-common-prompt")
+    const commonBox = await promptDialog
+      .getByTestId("artist-prompt-dialog-common")
       .boundingBox();
     expect(artistBox).not.toBeNull();
     expect(commonBox).not.toBeNull();
@@ -217,5 +230,7 @@ test.describe("task 13: Mixer prompt parts", () => {
       path: testInfo.outputPath("mixer-prompt-parts-mobile.png"),
       fullPage: false,
     });
+    await page.keyboard.press("Escape");
+    await expect(promptDialog).not.toBeVisible();
   });
 });

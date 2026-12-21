@@ -83,7 +83,10 @@ export function ModelDetailClientPage({
   }, [gridData]);
 
   return (
-    <main className="mx-auto flex h-full w-full max-w-none flex-col gap-2 overflow-hidden p-2">
+    <main
+      data-hide-mobile-footer="true"
+      className="mx-auto flex h-full w-full min-w-0 max-w-full flex-col gap-0 overflow-hidden p-0 md:gap-2 md:p-2"
+    >
       <JsonLdBreadcrumbList
         items={[
           { name: t("breadcrumbHome"), url: `${SITE_ORIGIN}/${locale}` },
@@ -93,8 +96,8 @@ export function ModelDetailClientPage({
           },
         ]}
       />
-      <Breadcrumb>
-        <BreadcrumbList>
+      <Breadcrumb className="hidden min-w-0 max-w-full md:block">
+        <BreadcrumbList className="min-w-0 max-w-full">
           <BreadcrumbItem>
             <BreadcrumbLink asChild>
               <Link href="/">{t("breadcrumbHome")}</Link>
@@ -136,6 +139,7 @@ export function ModelDetailClientPage({
           guideHref={guideHref}
           user={user}
           onRequireLogin={() => setLoginDialogOpen(true)}
+          evaluationStatus={evaluationStatus}
         />
       ) : null}
 
@@ -143,17 +147,17 @@ export function ModelDetailClientPage({
         <div
           role="status"
           data-testid="model-in-progress-banner"
-          className="border-primary/25 bg-primary/5 text-foreground/80 rounded-sm border px-3 py-2 text-xs leading-relaxed"
+          className="border-primary/25 bg-primary/5 text-foreground/80 hidden rounded-sm border px-2.5 py-1.5 text-xs leading-relaxed sm:px-3 sm:py-2 md:block"
         >
           {t("inProgressBanner")}
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col">
         {isGridLoading ? <GridSkeleton /> : null}
 
         {isGridReady ? (
-          <div className="min-h-0 flex-1">
+          <div className="min-h-0 min-w-0 max-w-full flex-1">
             <VirtualGrid
               key={`${runDir}:${currentView?.release_id ?? "no-release"}:${showNsfw ? "nsfw" : "sfw"}:${viewAccess?.viewer_variant ?? "public"}`}
               runDir={runDir}

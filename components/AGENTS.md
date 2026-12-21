@@ -19,7 +19,8 @@
 | 首页预览弹窗          | `components/home/preview-dialog.tsx`     | 全屏大图预览弹窗                                   |
 | 首页组件约定          | `components/home/AGENTS.md`              | 封面图/主页缩略图消费约定                          |
 | 站点头部              | `components/site-header.tsx`             | 品牌、ThemeToggle、登录弹窗入口、收藏页入口（登录后）、用户菜单；`useTranslations("header")` 驱动多语言 |
-| 站点页脚              | `components/site-footer.tsx`              | 版权、关于/隐私政策链接；`useTranslations("footer")` + `@/i18n/navigation` Link |
+| 移动端桌面访问提示    | `components/mobile-desktop-notice.tsx`   | 挂载于 `[locale]/layout.tsx`；`<768px` 单会话顶部居中自动消失 Toast，`pointer-events: none` 不拦截交互 |
+| 站点页脚              | `components/site-footer.tsx`              | 版权、关于/隐私政策链接；页面声明 `data-hide-mobile-footer="true"` 时仅在 `<768px` 隐藏 |
 | 浏览器端认证 Provider | `components/auth-provider.tsx`           | `createSupabaseBrowserClient()` + session 监听     |
 | 登录弹窗              | `components/auth-login-dialog.tsx`       | GitHub / Google / Microsoft OAuth 入口             |
 | 主题切换              | `components/theme-toggle.tsx`            | `next-themes` + mounted guard，避免 hydration 闪烁 |

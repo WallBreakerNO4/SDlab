@@ -5,7 +5,7 @@
 
 ## 概览
 
-- 模型详情页的客户端组件模块：按 current view → access grant → bootstrap 的顺序建立页面数据，再按可见行拉取 row manifest；渲染虚拟网格 + 模型描述 header + workflow 下载入口。支持 NSFW 视图切换（经 `useUserPreferences()`）。进行中评测在 header 下方显示横幅（无进度数字），网格里「行已就绪但无图」的单元格显示「待生成」。
+- 模型详情页的客户端组件模块：按 current view → access grant → bootstrap 的顺序建立页面数据，再按可见行拉取 row manifest；渲染虚拟网格 + 模型描述 header + workflow 下载入口。支持 NSFW 视图切换（经 `useUserPreferences()`）。进行中评测在桌面 header 下方或移动端详情抽屉显示横幅（无进度数字），网格里「行已就绪但无图」的单元格显示「待生成」。
 - 本目录组件由 `app/[locale]/models/[runDir]/page.tsx`（Server Component）消费，不是独立页面路由。
 
 ## 去哪儿看
@@ -16,7 +16,8 @@
 | 客户端状态与渲染       | `model-detail-client.tsx`      | 消费 `useModelDetailData`，状态机：loading / ready / not-found / error  |
 | 数据拉取 hook          | `use-model-detail-data.ts`     | 拉取 view/current.json → access → bootstrap，含 abort 清理与 type guard    |
 | 网格收藏 hook          | `use-style-favorites.ts`       | `useStyleFavorites()`：favoriteKeys + 乐观 toggle（失败回滚 + toast）；style-items 惰性拉取 |
-| 模型详情 Header        | `model-detail-header.tsx`      | 模型名、描述、外部链接（homepage/HuggingFace/Civitai）、workflow 下载入口   |
+| 模型详情 Header        | `model-detail-header.tsx`      | 桌面保持完整标题栏；移动端为 40px 单行标题栏 + `model-detail-info-sheet` 详情抽屉，收纳简介/外链/工作流/进行中横幅 |
+| 详情视图与宽度桶       | `use-model-detail-view.ts`     | `<=767px` 视口或 `<720px` 容器判定 narrow，默认 `gallery`；宽窄桶分别记忆视图与工具状态 |
 | 类型守卫与响应类型     | `model-detail-types.ts`        | `ModelDetailResponse`、`RunViewAccess`、`CurrentRunView` 及相关 `is*` 守卫  |
 | skeleton 占位组件      | `model-detail-skeletons.tsx`   | `SummarySkeleton` + `GridSkeleton`                                          |
 | 虚拟网格渲染            | `components/comfyui/virtual-grid.tsx` | 主网格渲染组件                                                    |
