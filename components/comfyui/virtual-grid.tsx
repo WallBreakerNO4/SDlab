@@ -78,6 +78,12 @@ import {
   type MatrixImageSize,
   type VirtualGridViewMode,
 } from "./use-virtual-grid-layout";
+import {
+  MAX_PREFETCH_QUEUE_BUDGET,
+  planViewportRowRequests,
+  ROW_PREFETCH_WINDOW,
+} from "./row-cache-lru";
+import { useSceneRequestGuard } from "./use-scene-request-guard";
 import { useVirtualGridRows } from "./use-virtual-grid-rows";
 import { useVirtualGridScroll } from "./use-virtual-grid-scroll";
 import {
@@ -195,6 +201,7 @@ type ViewerDerivedState = {
 
 const DEV_IMAGE_DOM_CAP_NOTE = 300;
 const SCROLL_OFFSET_EPSILON = 1;
+const MAX_LOADED_THUMB_KEYS = 500;
 
 // 工具栏展开/收起的目标宽度，对应 toolsPanel 的 w-96 / w-10。
 const TOOLS_WIDTH_OPEN = 384;
@@ -216,14 +223,16 @@ function buildSelectedCellPreview(
   xLabel: string,
   yLabel: string,
   preloadedBlurhash: string | null,
-  prompts: RunGridIndexData["prompts"],
+  promptById: ReadonlyMap<number, string>,
   loadedThumbKeys: Set<string>,
 ): SelectedCellPreview {
   const items = cell.items.map((item) => {
     const thumbKey = getPreferredVariantCacheKey(item.thumb);
-    const itemPrompt = prompts.find(
-      (prompt) => prompt.id === item.meta?.prompt_id,
-    )?.positive_prompt;
+    const itemPromptId = item.meta?.prompt_id;
+    const itemPrompt =
+      typeof itemPromptId === "number"
+        ? promptById.get(itemPromptId)
+        : undefined;
 
     return {
       batchIndex: item.batch_index,
@@ -245,9 +254,11 @@ function buildSelectedCellPreview(
     cell.items.find((item) => item.display || item.thumb)?.meta ??
     cell.items[0]?.meta ??
     null;
-  const positivePrompt = prompts.find(
-    (prompt) => prompt.id === representative?.prompt_id,
-  )?.positive_prompt;
+  const representativePromptId = representative?.prompt_id;
+  const positivePrompt =
+    typeof representativePromptId === "number"
+      ? promptById.get(representativePromptId)
+      : undefined;
   const seed = representative?.seed ?? null;
   const promptHash = representative?.prompt_hash ?? null;
 
@@ -410,6 +421,11 @@ function VirtualGridContent({
     xCount: grid.x_columns.length,
     onBeforeWidthBucketChange: handleBeforeWidthBucketChange,
   });
+
+  const { sceneEpoch } = useSceneRequestGuard(
+    activeXIndex,
+    `${runDir}:${currentView?.release_id ?? ""}:${viewMode}`,
+  );
 
   const isMobileDrawerOpen = isNarrow && mobileDrawerPanel !== null;
 
@@ -618,7 +634,14 @@ function VirtualGridContent({
   const [activeMatchIndex, setActiveMatchIndex] = useState(-1);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const { rowCacheRef, rowCacheVersion, requestRow } = useVirtualGridRows({
+  const {
+    rowCacheRef,
+    rowCacheVersion,
+    requestRow,
+    retryRow,
+    syncViewportRows,
+    isRowRetrying,
+  } = useVirtualGridRows({
     runDir,
     showNsfw,
     releaseId: currentView?.release_id ?? null,
@@ -686,7 +709,7 @@ function VirtualGridContent({
     count: grid.y_indexes.length,
     getScrollElement: () => scrollElementRef.current,
     estimateSize: () => rowHeight,
-    overscan: 8,
+    overscan: ROW_PREFETCH_WINDOW,
   });
 
   const prevRowHeightRef = useRef(rowHeight);
@@ -698,6 +721,11 @@ function VirtualGridContent({
     const scrollElement = scrollElementRef.current;
     const previousRowHeight = prevRowHeightRef.current;
     prevRowHeightRef.current = rowHeight;
+    if (previousRowHeight !== rowHeight) {
+      // 先按新行高刷新虚化器总高度缓存，后续布局 effect 的锚点/深链定位
+      // 才不会按旧估算高度截断 scrollToOffset。
+      rowVirtualizer.measure();
+    }
 
     const pendingNavigation = pendingNavigationRef.current;
     if (pendingNavigation) {
@@ -922,6 +950,14 @@ function VirtualGridContent({
     return result;
   }, [grid.y_prompt_parts]);
 
+  const promptByIdMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const prompt of grid.prompts) {
+      map.set(prompt.id, prompt.positive_prompt);
+    }
+    return map;
+  }, [grid.prompts]);
+
   const viewerDerived = useMemo<ViewerDerivedState>(() => {
     // rowCacheVersion 是 ref 行缓存的刷新信号；随行加载完成触发重新派生。
     void rowCacheVersion;
@@ -1006,7 +1042,7 @@ function VirtualGridContent({
         sceneLabel,
         artistLabel,
         effectiveBlurhash,
-        grid.prompts,
+        promptByIdMap,
         loadedThumbKeysRef.current,
       ),
       mediaState: "ready",
@@ -1019,10 +1055,10 @@ function VirtualGridContent({
     blurhashMap,
     dialogOpen,
     evaluationStatus,
-    grid.prompts,
     grid.y_indexes,
     grid.y_labels,
     isAuthenticated,
+    promptByIdMap,
     rowCacheRef,
     rowCacheVersion,
     t,
@@ -1061,7 +1097,7 @@ function VirtualGridContent({
       const nextYIndex = grid.y_indexes[nextYListIndex];
       if (typeof nextYIndex !== "number") return;
       if (rowCacheRef.current.get(nextYIndex) === undefined) {
-        void requestRow(nextYIndex);
+        void requestRow(nextYIndex, { priority: "high" });
       }
       setViewerCoord({
         xIndex: viewerCoord.xIndex,
@@ -1075,7 +1111,7 @@ function VirtualGridContent({
   useEffect(() => {
     if (!dialogOpen || !viewerCoord) return;
     if (rowCacheRef.current.get(viewerCoord.yIndex) === undefined) {
-      void requestRow(viewerCoord.yIndex);
+      void requestRow(viewerCoord.yIndex, { priority: "high" });
     }
   }, [dialogOpen, requestRow, rowCacheRef, rowCacheVersion, viewerCoord]);
 
@@ -1214,7 +1250,7 @@ function VirtualGridContent({
         scrollLeft,
       };
 
-      void requestRow(yIndex);
+      void requestRow(yIndex, { priority: "high" });
       rowVirtualizer.measure();
       scrollToLineNumber(lineNumber);
 
@@ -1374,10 +1410,36 @@ function VirtualGridContent({
       return;
     }
 
-    loadedThumbKeysRef.current.add(key);
+    const loadedKeys = loadedThumbKeysRef.current;
+    if (loadedKeys.has(key)) {
+      return;
+    }
+    loadedKeys.add(key);
+    while (loadedKeys.size > MAX_LOADED_THUMB_KEYS) {
+      const oldest = loadedKeys.values().next().value;
+      if (oldest === undefined) break;
+      loadedKeys.delete(oldest);
+    }
   }, []);
 
   const virtualRows = rowVirtualizer.getVirtualItems();
+  const virtualRowRangeKey = `${virtualRows[0]?.index ?? -1}:${virtualRows[virtualRows.length - 1]?.index ?? -1}`;
+  // 行高变化后虚化器测量缓存可能晚一帧刷新；先用当前行高兜底总高度，
+  // 保证锚点恢复/深链定位时的 DOM 滚动范围足够，不被旧估算高度截断。
+  const scrollContentHeight = Math.max(
+    rowVirtualizer.getTotalSize(),
+    grid.y_indexes.length * rowHeight,
+  );
+  // DOM 始终按 virtualRows 自然顺序渲染；视口外 overscan 缓冲行用 inert 排除
+  // 出 Tab/焦点顺序，避免把视口拉回缓冲行并触发额外行请求。视口上方的
+  // overscan 行不进入 DOM：自然顺序下它们会占据首行位置，且上方预取已由
+  // row manifest 的预取窗口覆盖；下方 overscan 行保留预渲染与 inert。
+  const viewportScrollOffset = rowVirtualizer.scrollOffset ?? 0;
+  const viewportVisibleHeight = rowVirtualizer.scrollRect?.height ?? 0;
+  const isVirtualRowInViewport = (virtualRow: { start: number; end: number }) =>
+    viewportVisibleHeight <= 0 ||
+    (virtualRow.end > viewportScrollOffset &&
+      virtualRow.start < viewportScrollOffset + viewportVisibleHeight);
   const isDevEnv = process.env.NODE_ENV !== "production";
 
   const captureScrollAnchorForLayoutChange = useCallback(() => {
@@ -1668,13 +1730,78 @@ function VirtualGridContent({
   ]);
 
   useEffect(() => {
+    // 首次渲染尚未完成布局宽度测量（SSR 默认宽容器/矩阵估算），此时按估算
+    // 几何发起的请求会偏离真实单列视口；等宽度基线提交后再按可视行请求。
+    if (scrollViewportWidth === null) return;
     const yIndexes = grid.y_indexes;
-    for (const virtualRow of virtualRows) {
-      const yIndex = yIndexes[virtualRow.index];
-      if (typeof yIndex !== "number") continue;
-      void requestRow(yIndex);
+    const currentVirtualRows = rowVirtualizer.getVirtualItems();
+    const scrollElement = scrollElementRef.current;
+    const scrollTop = scrollElement?.scrollTop ?? 0;
+    const clientHeight = scrollElement?.clientHeight ?? 0;
+    const visibleYIndexes: number[] = [];
+
+    if (clientHeight <= 0) {
+      for (const virtualRow of currentVirtualRows) {
+        const yIndex = yIndexes[virtualRow.index];
+        if (typeof yIndex === "number") visibleYIndexes.push(yIndex);
+      }
+      if (visibleYIndexes.length === 0) {
+        // 尚未测量到视口高度时只以首行作为可视行；邻接预取由
+        // planViewportRowRequests 按 ROW_PREFETCH_WINDOW 统一补足。
+        const firstYIndex = yIndexes[0];
+        if (typeof firstYIndex === "number") visibleYIndexes.push(firstYIndex);
+      }
+    } else {
+      const viewportEnd = scrollTop + clientHeight;
+      for (const virtualRow of currentVirtualRows) {
+        const rowStart = virtualRow.start;
+        const rowEnd = rowStart + virtualRow.size;
+        if (rowEnd <= scrollTop || rowStart >= viewportEnd) continue;
+        const yIndex = yIndexes[virtualRow.index];
+        if (typeof yIndex === "number") visibleYIndexes.push(yIndex);
+      }
     }
-  }, [grid.y_indexes, requestRow, virtualRows]);
+
+    const { visible, prefetch } = planViewportRowRequests({
+      visibleYIndexes,
+      allYIndexes: yIndexes,
+      prefetchWindow: ROW_PREFETCH_WINDOW,
+      maxPrefetch: MAX_PREFETCH_QUEUE_BUDGET,
+    });
+
+    const pinnedYIndexes: number[] = [];
+    if (typeof viewerCoord?.yIndex === "number") {
+      pinnedYIndexes.push(viewerCoord.yIndex);
+    }
+    const pendingNavigation = pendingNavigationRef.current;
+    if (pendingNavigation) {
+      pinnedYIndexes.push(pendingNavigation.yIndex);
+    }
+    const pendingRestore = pendingRestoreRef.current;
+    if (pendingRestore) {
+      pinnedYIndexes.push(pendingRestore.anchor.yIndex);
+    }
+    if (typeof highlightedRow?.yIndex === "number") {
+      pinnedYIndexes.push(highlightedRow.yIndex);
+    }
+
+    syncViewportRows({
+      visibleYIndexes: visible,
+      prefetchYIndexes: prefetch,
+      pinnedYIndexes,
+    });
+  }, [
+    grid.y_indexes,
+    highlightedRow?.yIndex,
+    navigationRevision,
+    rowCacheVersion,
+    rowVirtualizer,
+    scrollElementRef,
+    scrollViewportWidth,
+    syncViewportRows,
+    viewerCoord?.yIndex,
+    virtualRowRangeKey,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1957,13 +2084,19 @@ function VirtualGridContent({
           xLabel,
           yLabel,
           preloadedBlurhash,
-          grid.prompts,
+          promptByIdMap,
           loadedThumbKeysRef.current,
         ),
       );
       setDialogOpen(true);
     },
-    [captureFocus, captureSnapshot, grid.prompts, grid.y_indexes, rowHeight],
+    [
+      captureFocus,
+      captureSnapshot,
+      grid.y_indexes,
+      promptByIdMap,
+      rowHeight,
+    ],
   );
 
   const handleCellDialogOpenChange = useCallback(
@@ -2421,6 +2554,8 @@ function VirtualGridContent({
       data-width-bucket={widthBucket}
       data-active-x-index={activeXIndex}
       data-image-size={matrixImageSize}
+      data-scene-epoch={sceneEpoch}
+      data-prefetch-window={ROW_PREFETCH_WINDOW}
     >
       <div
         className="flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden"
@@ -2600,7 +2735,7 @@ function VirtualGridContent({
           {viewMode === "single" ? (
             <div
               className="relative w-full min-w-0"
-              style={{ height: rowVirtualizer.getTotalSize() }}
+              style={{ height: scrollContentHeight }}
             >
               {virtualRows.map((virtualRow) => {
                 const yIndex =
@@ -2614,6 +2749,10 @@ function VirtualGridContent({
                     : preloadedYLabel;
                 const styleKey = styleKeyByYIndex?.get(yIndex) ?? null;
                 const isRowHighlighted = highlightedRow?.yIndex === yIndex;
+                const isOverscanRow = !isVirtualRowInViewport(virtualRow);
+                if (isOverscanRow && virtualRow.end <= viewportScrollOffset) {
+                  return null;
+                }
                 const favoriteLabel = buildFavoriteLabelSnapshot({
                   artistPrompt: promptParts?.artist,
                   commonPrompt: promptParts?.commonPrompt,
@@ -2631,6 +2770,7 @@ function VirtualGridContent({
                         : undefined,
                     )}
                     tabIndex={-1}
+                    inert={isOverscanRow || undefined}
                     data-testid="run-grid-row"
                     data-row-index={yIndex}
                     data-highlighted={isRowHighlighted ? "true" : undefined}
@@ -2668,6 +2808,10 @@ function VirtualGridContent({
                         onOpenCellDialog={openCellDialog}
                         onThumbLoad={markThumbAsLoaded}
                         globallyLoadedKeys={loadedThumbKeysRef.current}
+                        sceneEpoch={sceneEpoch}
+                        releaseId={currentView?.release_id ?? null}
+                        onRetryRow={retryRow}
+                        isRowRetrying={isRowRetrying(yIndex)}
                         onCopyRowLabel={copyRowLabel}
                         onCopyPromptPart={copyPromptPart}
                         highlightTerm={searchQuery.trim() || undefined}
@@ -2722,7 +2866,7 @@ function VirtualGridContent({
 
               <div
                 className="relative"
-                style={{ height: rowVirtualizer.getTotalSize() }}
+                style={{ height: scrollContentHeight }}
               >
                 {virtualRows.map((virtualRow) => {
                   const yIndex =
@@ -2737,6 +2881,10 @@ function VirtualGridContent({
                       : preloadedYLabel;
                   const styleKey = styleKeyByYIndex?.get(yIndex) ?? null;
                   const isRowHighlighted = highlightedRow?.yIndex === yIndex;
+                  const isOverscanRow = !isVirtualRowInViewport(virtualRow);
+                  if (isOverscanRow && virtualRow.end <= viewportScrollOffset) {
+                    return null;
+                  }
                   const favoriteLabel = buildFavoriteLabelSnapshot({
                     artistPrompt: promptParts?.artist,
                     commonPrompt: promptParts?.commonPrompt,
@@ -2754,6 +2902,7 @@ function VirtualGridContent({
                           : undefined,
                       )}
                       tabIndex={-1}
+                      inert={isOverscanRow || undefined}
                       data-testid="run-grid-row"
                       data-row-index={yIndex}
                       data-highlighted={isRowHighlighted ? "true" : undefined}
@@ -2833,6 +2982,11 @@ function VirtualGridContent({
                               onOpenCellDialog={openCellDialog}
                               onThumbLoad={markThumbAsLoaded}
                               globallyLoadedKeys={loadedThumbKeysRef.current}
+                              lineNumber={virtualRow.index + 1}
+                              sceneEpoch={sceneEpoch}
+                              releaseId={currentView?.release_id ?? null}
+                              onRetryRow={retryRow}
+                              isRowRetrying={isRowRetrying(yIndex)}
                             />
                           );
                         })}

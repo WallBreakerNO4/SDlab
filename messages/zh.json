@@ -192,7 +192,12 @@
     "imageSizeLarge": "大",
     "imageSizeSmallAria": "小图尺寸",
     "imageSizeMediumAria": "默认图片尺寸",
-    "imageSizeLargeAria": "大图尺寸"
+    "imageSizeLargeAria": "大图尺寸",
+    "retry": "重试",
+    "retrying": "重试中...",
+    "imageLoadFailed": "图片加载失败",
+    "retryRowAria": "重试加载第 {line} 行",
+    "retryImageAria": "重试加载图片"
   },
   "cellDialog": {
     "title": "单元格预览",

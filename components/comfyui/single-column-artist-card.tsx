@@ -51,6 +51,10 @@ type SingleColumnArtistCardProps = {
   ) => void;
   onThumbLoad: (cacheKey: string) => void;
   globallyLoadedKeys?: Set<string>;
+  sceneEpoch?: number;
+  releaseId?: string | null;
+  onRetryRow?: (yIndex: number) => void;
+  isRowRetrying?: boolean;
   onCopyRowLabel: (value: string) => void | Promise<void>;
   onCopyPromptPart: (
     value: string,
@@ -87,6 +91,10 @@ export function SingleColumnArtistCard({
   onOpenCellDialog,
   onThumbLoad,
   globallyLoadedKeys,
+  sceneEpoch,
+  releaseId,
+  onRetryRow,
+  isRowRetrying,
   onCopyRowLabel,
   onCopyPromptPart,
   highlightTerm,
@@ -192,6 +200,11 @@ export function SingleColumnArtistCard({
             onOpenCellDialog={onOpenCellDialog}
             onThumbLoad={onThumbLoad}
             globallyLoadedKeys={globallyLoadedKeys}
+            lineNumber={virtualRowIndex + 1}
+            sceneEpoch={sceneEpoch}
+            releaseId={releaseId}
+            onRetryRow={onRetryRow}
+            isRowRetrying={isRowRetrying}
           />
         </div>
 

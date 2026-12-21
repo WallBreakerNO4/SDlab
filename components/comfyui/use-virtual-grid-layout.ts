@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import type {
   CachedRow,
   RunGridIndexData,
 } from "./virtual-grid-types";
+import type { RowCacheReader } from "./row-cache-lru";
 import {
   getNonEmptyString,
   getPreferredAspectRatioFromCache,
@@ -41,6 +43,9 @@ const SINGLE_PROMPT_HEIGHT_MIXER = 168;
 // 卡片纵向固定开销：外层 wrapper py-2(16) + 卡片 border(2) + p-2(16) + 2 段 gap-2(16)。
 const SINGLE_CARD_CHROME_HEIGHT = 50;
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 export {
   CELL_MIN_WIDTH,
   CELL_MAX_WIDTH,
@@ -55,7 +60,7 @@ type UseVirtualGridLayoutOptions = {
   scrollElementRef: RefObject<HTMLDivElement | null>;
   grid: RunGridIndexData;
   blurhashMap: Map<string, BlurhashCell>;
-  rowCacheRef: RefObject<Map<number, CachedRow>>;
+  rowCacheRef: RefObject<RowCacheReader<number, CachedRow>>;
   rowCacheVersion: number;
   xHeaders?: { key: string; label: string }[];
   viewMode?: VirtualGridViewMode;
@@ -169,6 +174,32 @@ export function useVirtualGridLayout({
       previousWidth === width ? previousWidth : width,
     );
   }, []);
+
+  // 视图模式/紧凑布局切换会立刻改变滚动区可用宽度（工具栏或列布局显隐）。
+  // 已有宽度基线后，这类确定性变化必须在提交帧内同步宽度，否则会以旧宽度
+  // 渲染若干帧并造成行高跳动；首次挂载仍由下方 effect 在布局稳定后测量。
+  const prevLayoutModeRef = useRef({ viewMode, isCompactMatrix });
+  useIsomorphicLayoutEffect(() => {
+    const previous = prevLayoutModeRef.current;
+    if (
+      previous.viewMode === viewMode &&
+      previous.isCompactMatrix === isCompactMatrix
+    ) {
+      return;
+    }
+    prevLayoutModeRef.current = { viewMode, isCompactMatrix };
+    if (lastWidthRef.current === null) return;
+    const element = scrollElementRef.current;
+    if (!element) return;
+    const width = element.clientWidth;
+    if (width === lastWidthRef.current) return;
+    setScrollViewportWidthImmediate(width);
+  }, [
+    isCompactMatrix,
+    scrollElementRef,
+    setScrollViewportWidthImmediate,
+    viewMode,
+  ]);
 
   const xHeaders = useMemo(() => {
     if (externalXHeaders) return externalXHeaders;
