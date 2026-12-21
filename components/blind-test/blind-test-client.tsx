@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 
+import { Button } from "@/components/ui/button";
+
 import {
   aggregateBlindResults,
   applyDrawnGroup,
@@ -36,6 +38,8 @@ import {
   type BlindViewerVisibility,
   type BlindYPromptParts,
 } from "@/lib/blind-test/types";
+
+import { cn } from "@/lib/utils";
 
 import { BlindTestResults } from "./blind-test-results";
 import { BlindTestStage } from "./blind-test-stage";
@@ -476,17 +480,50 @@ export function BlindTestClient() {
     setIsRevealing(false);
   }
 
+  function handleExitPicking() {
+    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
+    setErrorMessage(null);
+    setPhase("start");
+  }
+
+  function handleResumePicking() {
+    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
+    setErrorMessage(null);
+    setPhase("picking");
+  }
+
   const canStart =
     catalogStatus === "ready" && catalog !== null && catalog.can_start;
   const summary = computeBlindAnonymousSummary(flow.session.submissions);
   const isRevealed = isBlindFlowRevealed(flow);
+  const hasResumableProgress =
+    !isRevealed && (flow.current_group !== null || flow.exhausted);
+  const resumeProgressText = flow.exhausted
+    ? t("resumeSessionProgressExhausted", {
+        groups: flow.session.submissions.length,
+      })
+    : t("resumeSessionProgress", {
+        current: (flow.current_group?.group_index ?? 0) + 1,
+        count: flow.selected_slots.length,
+      });
 
   return (
     <main
       data-testid="blind-test-page"
-      className="relative h-full min-h-0 overflow-y-auto overflow-x-hidden"
+      className={cn(
+        "relative h-full min-h-0 overflow-x-hidden",
+        phase === "picking"
+          ? "flex flex-col overflow-hidden"
+          : "overflow-y-auto",
+      )}
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-6 md:px-8 md:py-10">
+      <div
+        className={cn(
+          phase === "picking"
+            ? "mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col px-2 py-2 sm:px-4 sm:py-3 md:px-6 md:py-4"
+            : "mx-auto flex w-full max-w-6xl flex-col px-4 py-6 md:px-8 md:py-10",
+        )}
+      >
         {phase === "start" ? (
           <BlindTestStart
             status={catalogStatus}
@@ -495,6 +532,34 @@ export function BlindTestClient() {
             errorMessage={errorMessage}
             onStart={handleStart}
             onRetryCatalog={handleRetryCatalog}
+            resumeSlot={
+              hasResumableProgress ? (
+                <div className="flex flex-col gap-3 border border-border/60 bg-card/60 p-4 text-left">
+                  <div className="flex flex-col gap-1">
+                    <p className="text-sm font-medium text-foreground">
+                      {t("resumeSessionTitle")}
+                    </p>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {t("resumeSessionDescription")}
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    {resumeProgressText}
+                  </span>
+                  <div>
+                    <Button
+                      type="button"
+                      size="lg"
+                      className="min-h-11 px-5 font-mono text-xs uppercase tracking-[0.15em]"
+                      data-testid="blind-test-resume-btn"
+                      onClick={handleResumePicking}
+                    >
+                      {t("resumeSessionButton")}
+                    </Button>
+                  </div>
+                </div>
+              ) : undefined
+            }
           />
         ) : null}
         {phase === "picking" ? (
@@ -511,6 +576,7 @@ export function BlindTestClient() {
             onSubmit={handleSubmitGroup}
             onRollback={handleRollback}
             onReveal={handleOpenSummary}
+            onExit={handleExitPicking}
           />
         ) : null}
         {phase === "summary" ? (
