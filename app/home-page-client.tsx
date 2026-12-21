@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ModelCard } from "@/components/home/model-card";
 import { MasonryGrid } from "@/components/ui/masonry-grid";
 import { PreviewDialog } from "@/components/home/preview-dialog";
+import type { HomepagePreviewItem } from "@/components/home/preview-dialog";
 import { Badge } from "@/components/ui/badge";
 import {
   Empty,
@@ -22,13 +23,13 @@ type HomePageClientProps = {
 };
 
 type PreviewState = {
-  images: string[];
+  items: HomepagePreviewItem[];
   index: number;
   modelName: string;
   triggerEl: HTMLElement | null;
 };
 
-const EMPTY_IMAGES: string[] = [];
+const EMPTY_ITEMS: HomepagePreviewItem[] = [];
 
 export default function HomePageClient({
   models,
@@ -119,9 +120,9 @@ export default function HomePageClient({
                   key={modelSummary.run_dir}
                   index={index}
                   modelSummary={modelSummary}
-                  onPreviewImage={(images, imageIndex, triggerEl, modelName) =>
+                  onPreviewImage={(items, imageIndex, triggerEl, modelName) =>
                     setPreview({
-                      images,
+                      items,
                       index: imageIndex,
                       modelName,
                       triggerEl,
@@ -135,7 +136,7 @@ export default function HomePageClient({
       </div>
 
       <PreviewDialog
-        images={preview?.images ?? EMPTY_IMAGES}
+        items={preview?.items ?? EMPTY_ITEMS}
         index={preview?.index ?? 0}
         modelName={preview?.modelName}
         triggerEl={preview?.triggerEl ?? null}

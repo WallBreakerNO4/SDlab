@@ -326,4 +326,30 @@
     ,"modelInProgress": "In progress"
     ,"comparisonInProgressNote": "Models under evaluation don't take part in comparisons yet; they join automatically once complete."
   }
+  ,"imageViewer": {
+    "close": "Close",
+    "previous": "Previous",
+    "next": "Next",
+    "previousScene": "Previous scene",
+    "nextScene": "Next scene",
+    "previousArtist": "Previous artist",
+    "nextArtist": "Next artist",
+    "previousBatch": "Previous image",
+    "nextBatch": "Next image",
+    "axisSwitchLabel": "Switch navigation axis",
+    "axisScene": "Fixed artist · Change scene",
+    "axisArtist": "Fixed scene · Change artist",
+    "sceneSummary": "Scene {index}/{total}",
+    "artistSummary": "Artist {index}/{total}",
+    "batchSummary": "Image {index}/{total}",
+    "showInfo": "Show info",
+    "hideInfo": "Hide info",
+    "loading": "Loading...",
+    "lockedDescription": "Sign in to view this image",
+    "loginToView": "Sign in to view",
+    "pending": "Pending",
+    "empty": "Missing",
+    "error": "Load Failed",
+    "stageAriaLabel": "Image preview area"
+  }
 }

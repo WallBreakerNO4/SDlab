@@ -10,6 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Link } from "@/i18n/navigation";
 
 import type { RunAssetSummary, RunSummary } from "@/lib/comfyui-types";
+import type { HomepagePreviewItem } from "@/components/home/preview-dialog";
 
 function resolvePreferredImageSource(
   asset: RunAssetSummary | null | undefined,
@@ -269,6 +270,8 @@ type ResolvedThumb = {
   blurhash?: string | null;
   blurhashWidth?: number | null;
   blurhashHeight?: number | null;
+  width?: number | null;
+  height?: number | null;
   aspectRatio: string;
 };
 
@@ -287,6 +290,8 @@ function resolveHomepageThumbs(assets: RunAssetSummary[]): ResolvedThumb[] {
       blurhash: asset.blurhash,
       blurhashWidth: asset.blurhash_width,
       blurhashHeight: asset.blurhash_height,
+      width: asset.width,
+      height: asset.height,
       aspectRatio:
         asset.width && asset.height
           ? `${asset.width} / ${asset.height}`
@@ -304,7 +309,7 @@ function HorizontalScrollList({
   assets: RunAssetSummary[];
   modelName: string;
   onImageClick: (
-    images: string[],
+    items: HomepagePreviewItem[],
     index: number,
     triggerEl: HTMLElement | null,
   ) => void;
@@ -322,9 +327,21 @@ function HorizontalScrollList({
   const [activeIndex, setActiveIndex] = useState(0);
 
   const thumbs = useMemo(() => resolveHomepageThumbs(assets), [assets]);
-  const previewUrls = useMemo(
-    () => thumbs.map((thumb) => thumb.previewUrl),
-    [thumbs],
+  const previewItems = useMemo<HomepagePreviewItem[]>(
+    () =>
+      thumbs.map((thumb, idx) => ({
+        id: `homepage-card-${idx}`,
+        src: thumb.previewUrl,
+        blurhash: thumb.blurhash,
+        width: thumb.width,
+        height: thumb.height,
+        alt: t("previewImageLabel", {
+          name: modelName,
+          index: idx + 1,
+          total: thumbs.length,
+        }),
+      })),
+    [modelName, t, thumbs],
   );
   const count = thumbs.length;
   const safeActiveIndex =
@@ -589,7 +606,7 @@ function HorizontalScrollList({
               const drag = dragRef.current;
               dragRef.current = null;
               if (drag?.dragged) return;
-              onImageClick(previewUrls, idx, e.currentTarget);
+              onImageClick(previewItems, idx, e.currentTarget);
             }}
             className={`group/thumb relative h-32 min-w-22 shrink-0 snap-start overflow-hidden border bg-muted/30 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               idx === safeActiveIndex
@@ -619,7 +636,7 @@ type ModelCardProps = {
   index: number;
   modelSummary: RunSummary;
   onPreviewImage: (
-    images: string[],
+    items: HomepagePreviewItem[],
     index: number,
     triggerEl: HTMLElement | null,
     modelName: string,
@@ -717,8 +734,8 @@ export function ModelCard({
               <HorizontalScrollList
                 assets={homepageCards}
                 modelName={modelName}
-                onImageClick={(images, imageIndex, triggerEl) =>
-                  onPreviewImage(images, imageIndex, triggerEl, modelName)
+                onImageClick={(items, imageIndex, triggerEl) =>
+                  onPreviewImage(items, imageIndex, triggerEl, modelName)
                 }
               />
             ) : null}

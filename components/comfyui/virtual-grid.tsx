@@ -96,6 +96,10 @@ import {
 } from "./virtual-grid-utils";
 import { clearPrivateObjectUrlCache } from "./use-renderable-variant-source";
 import { useColumnVisibility } from "./use-column-visibility";
+import type {
+  ViewerMediaState,
+  ViewerNavigationAxis,
+} from "@/components/viewer";
 import type { RunViewAccess } from "@/app/models/[runDir]/model-detail-types";
 import { useStyleFavorites } from "@/app/models/[runDir]/use-style-favorites";
 import type { EvaluationStatus } from "@/lib/comfyui-types";
@@ -169,6 +173,26 @@ type HighlightedRowState = {
   source: ModelDetailNavigationSource;
 };
 
+type ViewerCoord = {
+  xIndex: number;
+  yIndex: number;
+  yListIndex: number;
+};
+
+type ViewerEntryScroll = {
+  scrollTop: number;
+  scrollLeft: number;
+  rowHeight: number;
+};
+
+type ViewerDerivedState = {
+  cell: SelectedCellPreview | null;
+  mediaState: ViewerMediaState;
+  blurhash: string | null;
+  sceneLabel: string;
+  artistLabel: string;
+};
+
 const DEV_IMAGE_DOM_CAP_NOTE = 300;
 const SCROLL_OFFSET_EPSILON = 1;
 
@@ -184,6 +208,60 @@ const TOOLBAR_BUTTON_ACTIVE_CLASS =
   "border-primary/50 bg-primary/10 text-foreground";
 const TOOLBAR_BUTTON_INACTIVE_CLASS =
   "border-border/50 bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground";
+
+function buildSelectedCellPreview(
+  cell: RowCell,
+  xIndex: number,
+  yIndex: number,
+  xLabel: string,
+  yLabel: string,
+  preloadedBlurhash: string | null,
+  prompts: RunGridIndexData["prompts"],
+  loadedThumbKeys: Set<string>,
+): SelectedCellPreview {
+  const items = cell.items.map((item) => {
+    const thumbKey = getPreferredVariantCacheKey(item.thumb);
+    const itemPrompt = prompts.find(
+      (prompt) => prompt.id === item.meta?.prompt_id,
+    )?.positive_prompt;
+
+    return {
+      batchIndex: item.batch_index,
+      width: item.width,
+      height: item.height,
+      thumb: item.thumb,
+      display: item.display,
+      privateProof: item.private_key_proof ?? null,
+      thumbLoaded: thumbKey ? loadedThumbKeys.has(thumbKey) : false,
+      blurhash: preloadedBlurhash,
+      positivePrompt:
+        itemPrompt ?? item.meta?.positive_prompt ?? undefined,
+      seed: item.meta?.seed ?? null,
+      promptHash: item.meta?.prompt_hash ?? null,
+    };
+  });
+
+  const representative =
+    cell.items.find((item) => item.display || item.thumb)?.meta ??
+    cell.items[0]?.meta ??
+    null;
+  const positivePrompt = prompts.find(
+    (prompt) => prompt.id === representative?.prompt_id,
+  )?.positive_prompt;
+  const seed = representative?.seed ?? null;
+  const promptHash = representative?.prompt_hash ?? null;
+
+  return {
+    xIndex,
+    yIndex,
+    xLabel,
+    yLabel,
+    seed,
+    promptHash,
+    positivePrompt: positivePrompt ?? representative?.positive_prompt ?? "",
+    items,
+  };
+}
 
 function isUsableFocusFallback(
   element: HTMLElement | null,
@@ -251,6 +329,9 @@ function VirtualGridContent({
   const [selectedCell, setSelectedCell] = useState<SelectedCellPreview | null>(
     null,
   );
+  const [viewerCoord, setViewerCoord] = useState<ViewerCoord | null>(null);
+  const [viewerAxis, setViewerAxis] =
+    useState<ViewerNavigationAxis>("scene");
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
   const [mobileDrawerPanel, setMobileDrawerPanel] =
     useState<MobileDrawerPanel | null>(null);
@@ -264,6 +345,11 @@ function VirtualGridContent({
     Partial<Record<MobileDrawerPanel, HTMLButtonElement | null>>
   >({});
   const cellDialogFocusOriginRef = useRef<FocusOriginHandle | null>(null);
+  const viewerEntrySnapshotRef = useRef<ModelDetailBrowseSnapshot | null>(null);
+  const viewerEntryScrollRef = useRef<ViewerEntryScroll | null>(null);
+  const viewerEntryCellRef = useRef<{ xIndex: number; yIndex: number } | null>(
+    null,
+  );
   const pendingNavigationRef = useRef<PendingNavigationTarget | null>(null);
   const navigateToLineRef = useRef<
     (lineNumber: number, options?: NavigateToLineOptions) => boolean
@@ -276,6 +362,7 @@ function VirtualGridContent({
   const [fullPromptTarget, setFullPromptTarget] =
     useState<ArtistPromptDialogTarget | null>(null);
   const { user } = useAuth();
+  const isAuthenticated = Boolean(user);
   const { captureFocus, scheduleRestoreFocus, cancelScheduledRestore } =
     useFocusRestore();
   const setScrollViewportWidthImmediateRef = useRef<(width: number) => void>(
@@ -834,6 +921,163 @@ function VirtualGridContent({
     }
     return result;
   }, [grid.y_prompt_parts]);
+
+  const viewerDerived = useMemo<ViewerDerivedState>(() => {
+    // rowCacheVersion 是 ref 行缓存的刷新信号；随行加载完成触发重新派生。
+    void rowCacheVersion;
+    void grid.y_indexes;
+    if (!dialogOpen || !viewerCoord) {
+      return {
+        cell: null,
+        mediaState: "loading",
+        blurhash: null,
+        sceneLabel: "",
+        artistLabel: "",
+      };
+    }
+
+    const { xIndex, yIndex, yListIndex } = viewerCoord;
+    const preloadedCell = blurhashMap.get(`${xIndex}:${yIndex}`);
+    const effectiveCategory = preloadedCell?.category ?? null;
+    const effectiveBlurhash = preloadedCell?.blurhash ?? null;
+    const sceneLabel =
+      allXColumns[xIndex]?.label || t("columnLabel", { index: xIndex + 1 });
+    const promptParts = yPromptPartsByIndex.get(yIndex);
+    const fallbackYLabel = grid.y_labels?.[yListIndex] ?? "";
+    const rowEntry = rowCacheRef.current.get(yIndex);
+    const artistLabel = promptParts
+      ? [promptParts.artist, promptParts.commonPrompt]
+          .filter((part): part is string => Boolean(part))
+          .join(" · ")
+      : rowEntry && rowEntry.status === "ready"
+        ? (rowEntry.yValue ?? fallbackYLabel)
+        : fallbackYLabel;
+
+    if (
+      !isAuthenticated &&
+      effectiveCategory !== null &&
+      effectiveCategory !== "normal"
+    ) {
+      return {
+        cell: null,
+        mediaState: "locked",
+        blurhash: effectiveBlurhash,
+        sceneLabel,
+        artistLabel,
+      };
+    }
+
+    if (rowEntry === undefined) {
+      return {
+        cell: null,
+        mediaState: "loading",
+        blurhash: effectiveBlurhash,
+        sceneLabel,
+        artistLabel,
+      };
+    }
+
+    if (rowEntry.status === "error") {
+      return {
+        cell: null,
+        mediaState: "error",
+        blurhash: effectiveBlurhash,
+        sceneLabel,
+        artistLabel,
+      };
+    }
+
+    const rowCell = rowEntry.cellsByX.get(xIndex);
+    if (!rowCell || rowCell.items.length === 0) {
+      return {
+        cell: null,
+        mediaState: evaluationStatus === "in_progress" ? "pending" : "empty",
+        blurhash: effectiveBlurhash,
+        sceneLabel,
+        artistLabel,
+      };
+    }
+
+    return {
+      cell: buildSelectedCellPreview(
+        rowCell,
+        xIndex,
+        yIndex,
+        sceneLabel,
+        artistLabel,
+        effectiveBlurhash,
+        grid.prompts,
+        loadedThumbKeysRef.current,
+      ),
+      mediaState: "ready",
+      blurhash: effectiveBlurhash,
+      sceneLabel,
+      artistLabel,
+    };
+  }, [
+    allXColumns,
+    blurhashMap,
+    dialogOpen,
+    evaluationStatus,
+    grid.prompts,
+    grid.y_indexes,
+    grid.y_labels,
+    isAuthenticated,
+    rowCacheRef,
+    rowCacheVersion,
+    t,
+    viewerCoord,
+    yPromptPartsByIndex,
+  ]);
+
+  const handleViewerAxisChange = useCallback(
+    (nextAxis: ViewerNavigationAxis) => {
+      setViewerAxis(nextAxis);
+    },
+    [],
+  );
+
+  const handleViewerStepScene = useCallback(
+    (delta: -1 | 1) => {
+      if (!viewerCoord || allXColumns.length === 0) return;
+      const nextXIndex = Math.min(
+        Math.max(0, viewerCoord.xIndex + delta),
+        allXColumns.length - 1,
+      );
+      if (nextXIndex === viewerCoord.xIndex) return;
+      setViewerCoord({ ...viewerCoord, xIndex: nextXIndex });
+    },
+    [allXColumns.length, viewerCoord],
+  );
+
+  const handleViewerStepArtist = useCallback(
+    (delta: -1 | 1) => {
+      if (!viewerCoord || grid.y_indexes.length === 0) return;
+      const nextYListIndex = Math.min(
+        Math.max(0, viewerCoord.yListIndex + delta),
+        grid.y_indexes.length - 1,
+      );
+      if (nextYListIndex === viewerCoord.yListIndex) return;
+      const nextYIndex = grid.y_indexes[nextYListIndex];
+      if (typeof nextYIndex !== "number") return;
+      if (rowCacheRef.current.get(nextYIndex) === undefined) {
+        void requestRow(nextYIndex);
+      }
+      setViewerCoord({
+        xIndex: viewerCoord.xIndex,
+        yIndex: nextYIndex,
+        yListIndex: nextYListIndex,
+      });
+    },
+    [grid.y_indexes, requestRow, rowCacheRef, viewerCoord],
+  );
+
+  useEffect(() => {
+    if (!dialogOpen || !viewerCoord) return;
+    if (rowCacheRef.current.get(viewerCoord.yIndex) === undefined) {
+      void requestRow(viewerCoord.yIndex);
+    }
+  }, [dialogOpen, requestRow, rowCacheRef, rowCacheVersion, viewerCoord]);
 
   // 收藏面板数据：收藏 × style-items 客户端 join（favorites.style_key →
   // style-items Map → y_index → 网格行），label 取当前评测的网格行标签
@@ -1526,70 +1770,6 @@ function VirtualGridContent({
     return () => window.removeEventListener("popstate", handlePopState);
   }, [grid.x_columns, grid.y_indexes.length, setActiveXIndex]);
 
-  const openCellDialog = useCallback(
-    (
-      cell: RowCell,
-      xIndex: number,
-      yIndex: number,
-      xLabel: string,
-      yLabel: string,
-      preloadedBlurhash: string | null,
-    ) => {
-      cellDialogFocusOriginRef.current = captureFocus();
-      const items = cell.items.map((item) => {
-        const thumbKey = getPreferredVariantCacheKey(item.thumb);
-
-        return {
-          batchIndex: item.batch_index,
-          width: item.width,
-          height: item.height,
-          thumb: item.thumb,
-          display: item.display,
-          privateProof: item.private_key_proof ?? null,
-          thumbLoaded: thumbKey
-            ? loadedThumbKeysRef.current.has(thumbKey)
-            : false,
-          blurhash: preloadedBlurhash,
-        };
-      });
-
-      const representative =
-        cell.items.find((item) => item.display || item.thumb)?.meta ??
-        cell.items[0]?.meta ??
-        null;
-      const positivePrompt = grid.prompts.find(
-        (prompt) => prompt.id === representative?.prompt_id,
-      )?.positive_prompt;
-      const seed = representative?.seed ?? null;
-      const promptHash = representative?.prompt_hash ?? null;
-
-      setSelectedCell({
-        xIndex,
-        yIndex,
-        xLabel,
-        yLabel,
-        seed,
-        promptHash,
-        positivePrompt: positivePrompt ?? representative?.positive_prompt ?? "",
-        items,
-      });
-      setDialogOpen(true);
-    },
-    [captureFocus, grid.prompts],
-  );
-
-  const handleCellDialogOpenChange = useCallback(
-    (open: boolean) => {
-      setDialogOpen(open);
-      if (!open && cellDialogFocusOriginRef.current) {
-        const focusOrigin = cellDialogFocusOriginRef.current;
-        cellDialogFocusOriginRef.current = null;
-        scheduleRestoreFocus(focusOrigin);
-      }
-    },
-    [scheduleRestoreFocus],
-  );
-
   const copyRowLabel = useCallback(
     async (value: string) => {
       const ok = await copyTextToClipboard(value);
@@ -1743,6 +1923,129 @@ function VirtualGridContent({
       viewMode,
     ],
   );
+
+  const openCellDialog = useCallback(
+    (
+      cell: RowCell,
+      xIndex: number,
+      yIndex: number,
+      xLabel: string,
+      yLabel: string,
+      preloadedBlurhash: string | null,
+    ) => {
+      const scrollElement = scrollElementRef.current;
+      viewerEntrySnapshotRef.current = captureSnapshot();
+      viewerEntryScrollRef.current = {
+        scrollTop: scrollElement?.scrollTop ?? 0,
+        scrollLeft: scrollElement?.scrollLeft ?? 0,
+        rowHeight,
+      };
+      cellDialogFocusOriginRef.current = captureFocus();
+      viewerEntryCellRef.current = { xIndex, yIndex };
+      const yListIndex = grid.y_indexes.indexOf(yIndex);
+      setViewerCoord({
+        xIndex,
+        yIndex,
+        yListIndex: yListIndex >= 0 ? yListIndex : 0,
+      });
+      setViewerAxis("scene");
+      setSelectedCell(
+        buildSelectedCellPreview(
+          cell,
+          xIndex,
+          yIndex,
+          xLabel,
+          yLabel,
+          preloadedBlurhash,
+          grid.prompts,
+          loadedThumbKeysRef.current,
+        ),
+      );
+      setDialogOpen(true);
+    },
+    [captureFocus, captureSnapshot, grid.prompts, grid.y_indexes, rowHeight],
+  );
+
+  const handleCellDialogOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) {
+        setDialogOpen(true);
+        return;
+      }
+
+      const entrySnapshot = viewerEntrySnapshotRef.current;
+      const entryRawScroll = viewerEntryScrollRef.current;
+      const focusOrigin = cellDialogFocusOriginRef.current;
+      const entryCell = viewerEntryCellRef.current;
+      viewerEntrySnapshotRef.current = null;
+      viewerEntryScrollRef.current = null;
+      cellDialogFocusOriginRef.current = null;
+      viewerEntryCellRef.current = null;
+
+      setDialogOpen(false);
+      setViewerCoord(null);
+      setViewerAxis("scene");
+
+      const fallbackFocusResolver = (): HTMLElement | null => {
+        if (!entryCell) return null;
+        const scrollElement = scrollElementRef.current;
+        if (!scrollElement) return null;
+        const rowElement = scrollElement.querySelector<HTMLElement>(
+          `[data-testid="run-grid-row"][data-row-index="${entryCell.yIndex}"]`,
+        );
+        if (!rowElement) return null;
+        const exactButton = rowElement.querySelector<HTMLButtonElement>(
+          `[data-testid="run-grid-preview-open-btn"][data-x-index="${entryCell.xIndex}"]`,
+        );
+        if (exactButton) return exactButton;
+        return (
+          rowElement.querySelector<HTMLButtonElement>(
+            '[data-testid="run-grid-preview-open-btn"]',
+          ) ??
+          rowElement.querySelector<HTMLButtonElement>(
+            'button[aria-label="打开单元格预览"]',
+          )
+        );
+      };
+
+      if (!entrySnapshot) {
+        scheduleRestoreFocus(focusOrigin, fallbackFocusResolver);
+        return;
+      }
+
+      const canRestoreWithoutDrift =
+        viewMode === entrySnapshot.viewMode &&
+        activeXIndex === entrySnapshot.activeXIndex &&
+        entryRawScroll !== null &&
+        entryRawScroll.rowHeight === rowHeight;
+
+      if (canRestoreWithoutDrift) {
+        const scrollElement = scrollElementRef.current;
+        if (scrollElement) {
+          if (Math.abs(scrollElement.scrollTop - entryRawScroll.scrollTop) > 1) {
+            scrollElement.scrollTop = entryRawScroll.scrollTop;
+          }
+          if (
+            Math.abs(scrollElement.scrollLeft - entryRawScroll.scrollLeft) > 1
+          ) {
+            scrollElement.scrollLeft = entryRawScroll.scrollLeft;
+          }
+        }
+        scheduleRestoreFocus(focusOrigin, fallbackFocusResolver);
+        return;
+      }
+
+      restoreSnapshot(entrySnapshot, { highlight: false, syncUrl: false });
+      scheduleRestoreFocus(focusOrigin, fallbackFocusResolver);
+    },
+    [activeXIndex, restoreSnapshot, rowHeight, scheduleRestoreFocus, viewMode],
+  );
+
+  const handleViewerRequestLogin = useCallback(() => {
+    handleCellDialogOpenChange(false);
+    cancelScheduledRestore();
+    setLoginDialogOpen(true);
+  }, [cancelScheduledRestore, handleCellDialogOpenChange]);
 
   const restoreFocus = useCallback(
     (handle: FocusOriginHandle | null, fallback?: HTMLElement | null) => {
@@ -2105,6 +2408,7 @@ function VirtualGridContent({
     highlightedRow?.ready === true
       ? resolveLineNumberFromYIndex(highlightedRow.yIndex, grid.y_indexes)
       : null;
+  const cellForDialog = dialogOpen ? viewerDerived.cell : selectedCell;
 
   return (
     <div
@@ -2558,10 +2862,33 @@ function VirtualGridContent({
         <VirtualGridCellDialog
           open={dialogOpen}
           onOpenChange={handleCellDialogOpenChange}
-          cell={selectedCell}
+          cell={cellForDialog}
+          mediaState={viewerDerived.mediaState}
+          blurhash={viewerDerived.blurhash}
           currentUserId={user?.id ?? null}
           grant={viewAccess?.grant ?? null}
           onRefreshViewAccess={onRefreshViewAccess}
+          onRequestLogin={handleViewerRequestLogin}
+          axis={viewerAxis}
+          onAxisChange={handleViewerAxisChange}
+          sceneLabel={viewerDerived.sceneLabel}
+          sceneIndex={viewerCoord?.xIndex ?? 0}
+          sceneCount={allXColumns.length}
+          canPrevScene={Boolean(viewerCoord && viewerCoord.xIndex > 0)}
+          canNextScene={Boolean(
+            viewerCoord && viewerCoord.xIndex < allXColumns.length - 1,
+          )}
+          onPrevScene={() => handleViewerStepScene(-1)}
+          onNextScene={() => handleViewerStepScene(1)}
+          artistLabel={viewerDerived.artistLabel}
+          artistLineNumber={(viewerCoord?.yListIndex ?? 0) + 1}
+          artistCount={grid.y_indexes.length}
+          canPrevArtist={Boolean(viewerCoord && viewerCoord.yListIndex > 0)}
+          canNextArtist={Boolean(
+            viewerCoord && viewerCoord.yListIndex < grid.y_indexes.length - 1,
+          )}
+          onPrevArtist={() => handleViewerStepArtist(-1)}
+          onNextArtist={() => handleViewerStepArtist(1)}
         />
 
         <ArtistPromptDialog

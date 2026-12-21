@@ -100,6 +100,9 @@ export type SelectedCellPreview = {
     privateProof: string | null;
     thumbLoaded: boolean;
     blurhash: string | null;
+    positivePrompt?: string;
+    seed?: string | null;
+    promptHash?: string | null;
   }>;
 };
 
