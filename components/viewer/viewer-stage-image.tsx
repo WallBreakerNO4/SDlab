@@ -235,7 +235,7 @@ export function ViewerStageImage({
       ) : null}
 
       {!item.isDisplayLoaded ? (
-        <div className="pointer-events-none absolute right-3 bottom-3 z-10 flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white backdrop-blur-md">
+        <div className="pointer-events-none absolute top-3 right-3 z-10 flex items-center gap-2 rounded-full bg-black/60 px-3 py-1.5 text-xs text-white backdrop-blur-md">
           <Spinner className="size-3" />
           <span>{labels.loading}</span>
         </div>

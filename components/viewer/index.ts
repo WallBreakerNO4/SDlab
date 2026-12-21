@@ -5,6 +5,8 @@ export type {
   ViewerStageImageProps,
 } from "./viewer-stage-image";
 export {
+  DOUBLE_TAP_DELAY_MS,
+  DOUBLE_TAP_MAX_DISTANCE_PX,
   SWIPE_DIRECTION_RATIO,
   SWIPE_THRESHOLD_PX,
   TAP_MAX_DISTANCE_PX,
@@ -14,9 +16,26 @@ export {
   useViewerGestures,
 } from "./use-viewer-gestures";
 export type {
+  PinchMovePayload,
   UseViewerGesturesOptions,
   ViewerGestureHandlers,
 } from "./use-viewer-gestures";
+export {
+  DOUBLE_TAP_ZOOM_SCALE,
+  MAX_ZOOM_SCALE,
+  MIN_ZOOM_SCALE,
+  ZOOM_EPSILON,
+  ZOOM_STEP,
+  clampZoomTranslation,
+  useViewerZoom,
+} from "./use-viewer-zoom";
+export type {
+  UseViewerZoomOptions,
+  ViewerStageRect,
+  ViewerZoomController,
+} from "./use-viewer-zoom";
+export { ViewerZoomControls } from "./viewer-zoom-controls";
+export type { ViewerZoomControlsProps } from "./viewer-zoom-controls";
 export { getDefaultViewerCapabilities } from "./types";
 export type {
   FullscreenImageViewerProps,
@@ -30,4 +49,5 @@ export type {
   ViewerTestIds,
   ViewerToolbarRenderContext,
   ViewerViewportRenderContext,
+  ViewerZoomState,
 } from "./types";
