@@ -2,10 +2,20 @@
 
 /* eslint-disable @next/next/no-img-element -- 揭晓结果是接口返回的展示图与样图 URL，需要保持原始比例、展示不可用占位，不经过 next/image 优化。 */
 
-import { useState } from "react";
-import { useTranslations } from "next-intl";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { Check, Copy } from "lucide-react";
+import { toast } from "sonner";
 
 import { BlurhashCanvas } from "@/components/comfyui/blurhash-canvas";
+import { copyTextToClipboard } from "@/components/comfyui/clipboard-utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -15,39 +25,58 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import {
+  splitRevealedComboImages,
+  type BlindRevealedDisplayImage,
+} from "@/lib/blind-test/reveal-media";
+import {
+  computeSameStyleRelations,
+  partitionBlindResults,
+} from "@/lib/blind-test/session";
 import type {
+  BlindRelatedModelMatch,
   BlindRevealedCombo,
-  BlindRevealedSampleImage,
+  BlindSubjectLabel,
 } from "@/lib/blind-test/types";
+import { cn } from "@/lib/utils";
+
+type ResultCardActionsRenderer = (
+  combo: BlindRevealedCombo,
+  context: { rank: number },
+) => ReactNode;
 
 type BlindTestResultsProps = {
   results: BlindRevealedCombo[];
   groupsCount: number;
   onRestart: () => void;
+  renderCardActions?: ResultCardActionsRenderer;
 };
 
-type ResultImageEntry = {
-  kind: "picked" | "sample";
-  index: number;
-  image: BlindRevealedSampleImage;
-};
+const TOP_RESULT_LIMIT = 3;
+const HIGHLIGHT_DURATION_MS = 2000;
+const COPY_FEEDBACK_DURATION_MS = 2000;
 
 function ResultImage({
   entry,
+  index,
   modelName,
 }: {
-  entry: ResultImageEntry;
+  entry: BlindRevealedDisplayImage;
+  index: number;
   modelName: string;
 }) {
   const t = useTranslations("blindTest");
   const [isLoaded, setIsLoaded] = useState(false);
-  const { image, kind, index } = entry;
+  const { image, kind } = entry;
   const isUnavailable = image.unavailable === true || !image.display_url;
   const badgeLabel =
     kind === "picked" ? t("resultPickedBadge") : t("resultSampleBadge");
 
   return (
-    <figure className="flex min-w-0 flex-col overflow-hidden rounded-none border border-border/50 bg-muted/20">
+    <figure
+      data-image-kind={kind}
+      className="flex min-w-0 flex-col overflow-hidden rounded-none border border-border/50 bg-muted/20"
+    >
       <div className="relative flex h-44 w-full items-center justify-center sm:h-52">
         {isUnavailable ? (
           <div
@@ -89,96 +118,350 @@ function ResultImage({
   );
 }
 
-function ResultCard({ item }: { item: BlindRevealedCombo }) {
+function CopyPromptButton({
+  text,
+  label,
+  testId,
+}: {
+  text: string;
+  label: string;
+  testId: string;
+}) {
   const t = useTranslations("blindTest");
+  const [isCopied, setIsCopied] = useState(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopy() {
+    if (!text) return;
+    const success = await copyTextToClipboard(text);
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+    if (!success) {
+      setIsCopied(false);
+      toast.error(t("resultCopyFailed"));
+      return;
+    }
+    setIsCopied(true);
+    toast.success(t("resultCopySuccess"));
+    resetTimerRef.current = setTimeout(() => {
+      setIsCopied(false);
+      resetTimerRef.current = null;
+    }, COPY_FEEDBACK_DURATION_MS);
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="min-h-9 shrink-0 gap-1.5 px-2.5 md:min-h-7"
+      data-testid={testId}
+      disabled={!text}
+      onClick={() => {
+        void handleCopy();
+      }}
+    >
+      {isCopied ? (
+        <Check className="size-3.5" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3.5" aria-hidden="true" />
+      )}
+      <span className="text-xs">
+        {isCopied ? t("resultCopiedButton") : label}
+      </span>
+    </Button>
+  );
+}
+
+function resolveSubjectNames(
+  labels: readonly BlindSubjectLabel[],
+  locale: string,
+): string[] {
+  const prefersZh = locale.toLowerCase().startsWith("zh");
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const label of labels) {
+    const primary = prefersZh ? label.zh : label.en;
+    const fallback = prefersZh ? label.en : label.zh;
+    const raw =
+      typeof primary === "string" && primary.trim().length > 0
+        ? primary
+        : fallback;
+    if (typeof raw !== "string") continue;
+    const name = raw.trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+function ResultCard({
+  item,
+  rank,
+  relatedMatches,
+  isHighlighted,
+  cardRef,
+  onRelatedSelect,
+  renderCardActions,
+}: {
+  item: BlindRevealedCombo;
+  rank: number;
+  relatedMatches: BlindRelatedModelMatch[];
+  isHighlighted: boolean;
+  cardRef: (node: HTMLDivElement | null) => void;
+  onRelatedSelect: (comboId: string) => void;
+  renderCardActions?: ResultCardActionsRenderer;
+}) {
+  const t = useTranslations("blindTest");
+  const locale = useLocale();
+  const [extraSamplesExpanded, setExtraSamplesExpanded] = useState(false);
+
+  const isTop = rank <= TOP_RESULT_LIMIT;
+  const artistText = item.artist_label ?? "";
+  const hasArtistText = artistText.trim().length > 0;
   const promptParts = item.y_prompt_parts ?? null;
-  const pickedEntries: ResultImageEntry[] = item.picked_images.map(
-    (image, imageIndex) => ({
-      kind: "picked",
-      index: imageIndex + 1,
-      image,
-    }),
+  const artistPart =
+    typeof promptParts?.artist === "string" &&
+    promptParts.artist.trim().length > 0
+      ? promptParts.artist
+      : null;
+  const commonPart =
+    typeof promptParts?.common_prompt === "string" &&
+    promptParts.common_prompt.trim().length > 0
+      ? promptParts.common_prompt
+      : null;
+  const { primaryImages, extraImages } = splitRevealedComboImages(item);
+  const subjectNames = resolveSubjectNames(
+    item.selected_subject_labels,
+    locale,
   );
-  const sampleEntries: ResultImageEntry[] = item.sample_images.map(
-    (image, imageIndex) => ({
-      kind: "sample",
-      index: item.picked_images.length + imageIndex + 1,
-      image,
-    }),
-  );
-  const entries = [...pickedEntries, ...sampleEntries];
-  const selectionRate = Math.round(item.selection_rate * 100);
+  const reasonText =
+    subjectNames.length > 0
+      ? t("resultReasonNamed", {
+          subjects: subjectNames.join(t("resultSubjectSeparator")),
+          count: item.selected_subject_count,
+          selected: item.selected_count,
+          shown: item.shown_count,
+        })
+      : t("resultStatsSummary", {
+          subjects: item.selected_subject_count,
+          selected: item.selected_count,
+          shown: item.shown_count,
+        });
+  const actions = renderCardActions ? renderCardActions(item, { rank }) : null;
+  const hasActions =
+    actions !== null && actions !== undefined && actions !== false;
 
   return (
     <Card
+      ref={cardRef}
       data-testid="blind-test-result-card"
-      className="gap-0 overflow-hidden rounded-none p-0"
+      data-combo-id={item.combo_id}
+      data-rank={rank}
+      data-highlighted={isHighlighted ? "true" : undefined}
+      className={cn(
+        "gap-0 overflow-hidden rounded-none border border-border/60 p-0 transition-shadow",
+        isTop && "border-primary/30",
+        isHighlighted && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+      )}
     >
       <CardHeader className="gap-4 border-b border-border/40 px-4 py-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-            {t("resultModelLabel")}
-          </span>
-          <h2 className="text-base font-semibold tracking-tight break-words">
-            {item.model_name}
-          </h2>
+        <div className="flex min-w-0 items-start gap-3">
+          <Badge
+            data-testid="blind-test-result-rank"
+            variant={isTop ? "default" : "outline"}
+            className={cn(
+              "shrink-0 justify-center font-mono font-black tabular-nums tracking-tight",
+              isTop
+                ? "h-8 min-w-10 px-2.5 text-sm"
+                : "h-6 min-w-8 px-2 text-xs",
+            )}
+          >
+            #{rank}
+          </Badge>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+              {t("resultModelLabel")}
+            </span>
+            <h2
+              data-testid="blind-test-result-model"
+              className={cn(
+                "font-semibold tracking-tight break-words",
+                isTop ? "text-lg" : "text-base",
+              )}
+            >
+              {item.model_name}
+            </h2>
+          </div>
         </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-            {t("resultArtistLabel")}
-          </span>
+
+        {relatedMatches.length > 0 ? (
+          <div
+            data-testid="blind-test-related-models"
+            className="flex min-w-0 flex-col gap-1.5 border border-border/40 bg-muted/10 px-3 py-2.5"
+          >
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+              {t("resultRelatedModelsLabel")}
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {relatedMatches.map((match) => (
+                <Button
+                  key={match.combo_id}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-auto min-h-7 max-w-full whitespace-normal px-2.5 py-1 text-left text-xs"
+                  data-testid="blind-test-related-model-link"
+                  onClick={() => onRelatedSelect(match.combo_id)}
+                >
+                  {match.model_name} · #{match.rank}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+              {t("resultArtistLabel")}
+            </span>
+            <CopyPromptButton
+              text={hasArtistText ? artistText : ""}
+              label={t("resultCopyArtistButton")}
+              testId="blind-test-copy-artist-btn"
+            />
+          </div>
           <code className="block w-full whitespace-pre-wrap break-words rounded-none border border-border/50 bg-muted/30 px-3 py-2 font-mono text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]">
-            {item.artist_label || "—"}
+            {hasArtistText ? artistText : "—"}
           </code>
         </div>
-        {promptParts && (promptParts.artist || promptParts.common_prompt) ? (
+
+        {artistPart || commonPart ? (
           <dl className="flex min-w-0 flex-col gap-3 border border-border/40 bg-muted/10 p-3">
-            {promptParts.artist ? (
-              <div className="flex min-w-0 flex-col gap-1">
-                <dt className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  {t("resultArtistPartLabel")}
-                </dt>
+            {artistPart ? (
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <dt className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+                    {t("resultArtistPartLabel")}
+                  </dt>
+                  <CopyPromptButton
+                    text={artistPart}
+                    label={t("resultCopyArtistPartButton")}
+                    testId="blind-test-copy-artist-part-btn"
+                  />
+                </div>
                 <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]">
-                  {promptParts.artist}
+                  {artistPart}
                 </dd>
               </div>
             ) : null}
-            {promptParts.common_prompt ? (
-              <div className="flex min-w-0 flex-col gap-1">
-                <dt className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  {t("resultCommonPartLabel")}
-                </dt>
+            {commonPart ? (
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <dt className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+                    {t("resultCommonPartLabel")}
+                  </dt>
+                  <CopyPromptButton
+                    text={commonPart}
+                    label={t("resultCopyCommonPartButton")}
+                    testId="blind-test-copy-common-part-btn"
+                  />
+                </div>
                 <dd className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground [overflow-wrap:anywhere]">
-                  {promptParts.common_prompt}
+                  {commonPart}
                 </dd>
               </div>
             ) : null}
           </dl>
         ) : null}
       </CardHeader>
+
       <CardContent className="flex flex-col gap-4 px-4 py-4">
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t("resultStatsSummary", {
-            subjects: item.selected_subject_count,
-            selected: item.selected_count,
-            shown: item.shown_count,
-            rate: selectionRate,
-          })}
+        <p
+          data-testid="blind-test-result-reason"
+          className="text-xs leading-relaxed text-muted-foreground"
+        >
+          {reasonText}
         </p>
-        {entries.length > 0 ? (
+
+        {primaryImages.length > 0 ? (
           <div className="flex flex-col gap-2">
             <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
               {t("resultPickedImagesTitle")}
             </h3>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-              {entries.map((entry) => (
+            <div
+              data-testid="blind-test-primary-images"
+              className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+            >
+              {primaryImages.map((entry, imageIndex) => (
                 <ResultImage
-                  key={`${entry.kind}-${entry.index}`}
+                  key={`primary-${entry.kind}-${entry.image.stable_id.cache_key}-${imageIndex}`}
                   entry={entry}
+                  index={imageIndex + 1}
                   modelName={item.model_name}
                 />
               ))}
             </div>
+
+            {extraImages.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-9 w-fit px-3 md:min-h-7"
+                  data-testid="blind-test-toggle-extra-samples-btn"
+                  aria-expanded={extraSamplesExpanded}
+                  onClick={() =>
+                    setExtraSamplesExpanded((expanded) => !expanded)
+                  }
+                >
+                  {extraSamplesExpanded
+                    ? t("resultExtraSamplesCollapse", {
+                        count: extraImages.length,
+                      })
+                    : t("resultExtraSamplesExpand", {
+                        count: extraImages.length,
+                      })}
+                </Button>
+                {extraSamplesExpanded ? (
+                  <div
+                    data-testid="blind-test-extra-samples"
+                    className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                  >
+                    {extraImages.map((entry, imageIndex) => (
+                      <ResultImage
+                        key={`extra-${entry.kind}-${entry.image.stable_id.cache_key}-${imageIndex}`}
+                        entry={entry}
+                        index={primaryImages.length + imageIndex + 1}
+                        modelName={item.model_name}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {hasActions ? (
+          <div
+            data-testid="blind-test-result-actions"
+            className="flex flex-wrap items-center gap-2 border-t border-border/40 pt-3"
+          >
+            {actions}
           </div>
         ) : null}
       </CardContent>
@@ -190,8 +473,86 @@ export function BlindTestResults({
   results,
   groupsCount,
   onRestart,
+  renderCardActions,
 }: BlindTestResultsProps) {
   const t = useTranslations("blindTest");
+  const [remainingExpanded, setRemainingExpanded] = useState(false);
+  const [pendingFocusComboId, setPendingFocusComboId] = useState<string | null>(
+    null,
+  );
+  const [highlightedComboId, setHighlightedComboId] = useState<string | null>(
+    null,
+  );
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const { topResults, remainingResults } = useMemo(
+    () => partitionBlindResults(results, TOP_RESULT_LIMIT),
+    [results],
+  );
+  const relations = useMemo(
+    () => computeSameStyleRelations(results),
+    [results],
+  );
+  const remainingIds = useMemo(
+    () => new Set(remainingResults.map((item) => item.combo_id)),
+    [remainingResults],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const registerCard = useCallback(
+    (comboId: string, node: HTMLDivElement | null) => {
+      if (node) {
+        cardRefs.current.set(comboId, node);
+      } else {
+        cardRefs.current.delete(comboId);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!pendingFocusComboId) return;
+    if (remainingIds.has(pendingFocusComboId) && !remainingExpanded) return;
+    const node = cardRefs.current.get(pendingFocusComboId);
+    if (!node) return;
+
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    node.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "center",
+    });
+
+    const targetComboId = pendingFocusComboId;
+    setHighlightedComboId(targetComboId);
+    setPendingFocusComboId(null);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedComboId((current) =>
+        current === targetComboId ? null : current,
+      );
+      highlightTimerRef.current = null;
+    }, HIGHLIGHT_DURATION_MS);
+  }, [pendingFocusComboId, remainingExpanded, remainingIds]);
+
+  function handleRelatedSelect(comboId: string) {
+    if (remainingIds.has(comboId) && !remainingExpanded) {
+      setRemainingExpanded(true);
+    }
+    setPendingFocusComboId(comboId);
+  }
 
   return (
     <section
@@ -248,10 +609,86 @@ export function BlindTestResults({
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="flex flex-col gap-4">
-          {results.map((item) => (
-            <ResultCard key={item.combo_id} item={item} />
-          ))}
+        <div className="flex flex-col gap-8">
+          {topResults.length > 0 ? (
+            <section
+              data-testid="blind-test-top-results"
+              className="flex flex-col gap-3"
+            >
+              <h2 className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+                {t("topResultsTitle")}
+              </h2>
+              <div className="flex flex-col gap-4">
+                {topResults.map((item, index) => {
+                  const rank = index + 1;
+                  return (
+                    <ResultCard
+                      key={item.combo_id}
+                      item={item}
+                      rank={rank}
+                      relatedMatches={relations[item.combo_id] ?? []}
+                      isHighlighted={highlightedComboId === item.combo_id}
+                      cardRef={(node) => registerCard(item.combo_id, node)}
+                      onRelatedSelect={handleRelatedSelect}
+                      renderCardActions={renderCardActions}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+
+          {remainingResults.length > 0 ? (
+            <section
+              data-testid="blind-test-remaining-section"
+              className="flex flex-col gap-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
+                  {t("remainingResultsTitle")}
+                </h2>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-9 px-3"
+                  data-testid="blind-test-toggle-remaining-btn"
+                  aria-expanded={remainingExpanded}
+                  onClick={() =>
+                    setRemainingExpanded((expanded) => !expanded)
+                  }
+                >
+                  {remainingExpanded
+                    ? t("remainingCollapseButton", {
+                        count: remainingResults.length,
+                      })
+                    : t("remainingExpandButton", {
+                        count: remainingResults.length,
+                      })}
+                </Button>
+              </div>
+
+              {remainingExpanded ? (
+                <div className="flex flex-col gap-4">
+                  {remainingResults.map((item, index) => {
+                    const rank = topResults.length + index + 1;
+                    return (
+                      <ResultCard
+                        key={item.combo_id}
+                        item={item}
+                        rank={rank}
+                        relatedMatches={relations[item.combo_id] ?? []}
+                        isHighlighted={highlightedComboId === item.combo_id}
+                        cardRef={(node) => registerCard(item.combo_id, node)}
+                        onRelatedSelect={handleRelatedSelect}
+                        renderCardActions={renderCardActions}
+                      />
+                    );
+                  })}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
         </div>
       )}
     </section>

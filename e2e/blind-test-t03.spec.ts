@@ -502,15 +502,15 @@ test("连续挑选混合都不喜欢、跳过与回退改选后揭晓偏好不�
   await expect(resultCards.nth(0)).toContainText(
     "artist:alpha_one, soft lighting",
   );
-  await expect(resultCards.nth(0)).toContainText(
-    "跨 2 个题材选中 · 选中 2/3 次（67%）",
+  await expect(resultCards.nth(0).getByTestId("blind-test-result-reason")).toHaveText(
+    "在「站立」共 2 个题材中被选中 · 有效展示 3 次中选中 2 次",
   );
   await expect(resultCards.nth(1)).toContainText("Alpha Anime XL");
   await expect(resultCards.nth(1)).toContainText(
     "artist:gamma_three, watercolor",
   );
-  await expect(resultCards.nth(1)).toContainText(
-    "跨 1 个题材选中 · 选中 1/3 次（33%）",
+  await expect(resultCards.nth(1).getByTestId("blind-test-result-reason")).toHaveText(
+    "在「站立」共 1 个题材中被选中 · 有效展示 3 次中选中 1 次",
   );
 
   expect(controls.revealCalls).toHaveLength(1);

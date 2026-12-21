@@ -519,11 +519,26 @@
     "resultArtistLabel": "Artist prompt",
     "resultArtistPartLabel": "Artist part",
     "resultCommonPartLabel": "Common part",
-    "resultStatsSummary": "Selected across {subjects} subjects · {selected}/{shown} picks ({rate}%)",
+    "resultStatsSummary": "Selected across {subjects, plural, one {# subject} other {# subjects}} · {selected}/{shown} picks",
+    "resultReasonNamed": "Selected in {subjects} ({count, plural, one {# subject} other {# subjects}}) · {selected} of {shown} exposures",
+    "resultSubjectSeparator": ", ",
     "resultPickedImagesTitle": "Your picks & samples",
     "resultPickedBadge": "Picked",
     "resultSampleBadge": "Sample",
     "resultImageUnavailable": "This image is currently unavailable",
-    "resultImageAlt": "Style sample {index} from {model}"
+    "resultImageAlt": "Style sample {index} from {model}",
+    "topResultsTitle": "Top combinations",
+    "remainingResultsTitle": "More selected combinations",
+    "remainingExpandButton": "Show {count} more combos",
+    "remainingCollapseButton": "Hide {count} more combos",
+    "resultRelatedModelsLabel": "Same artist prompt in other models",
+    "resultCopyArtistButton": "Copy artist prompt",
+    "resultCopyArtistPartButton": "Copy artist part",
+    "resultCopyCommonPartButton": "Copy common part",
+    "resultCopiedButton": "Copied",
+    "resultCopySuccess": "Copied to clipboard",
+    "resultCopyFailed": "Copy failed. Please copy manually.",
+    "resultExtraSamplesExpand": "Show {count} more samples",
+    "resultExtraSamplesCollapse": "Hide {count} more samples"
   }
 }

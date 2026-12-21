@@ -1,5 +1,7 @@
 import "server-only";
 
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+
 import { isValidRunDir } from "@/lib/comfyui-types";
 import { isNsfwEnabled } from "@/lib/env/public";
 import { privateObjectProxyUrl, publicObjectUrl } from "@/lib/r2-url";
@@ -13,6 +15,10 @@ import { createSupabaseAuthClient } from "@/lib/supabase-auth";
 import { resolveViewerShowNsfwPreference } from "@/lib/viewer-nsfw-cookie";
 
 import {
+  assembleRevealedComboImages,
+  extractYPromptPartsFromBootstrap,
+} from "./reveal-media";
+import {
   drawNextBlindGroup,
   hasDrawableBlindGroup,
   listDrawableCatalogModels,
@@ -20,7 +26,6 @@ import {
 import {
   isBlindCandidateCard,
   makeComboId,
-  serializeStableImageId,
   type BlindCandidateCard,
   type BlindCatalogResponse,
   type BlindDrawRequest,
@@ -34,6 +39,7 @@ import {
   type BlindRevealedSampleImage,
   type BlindSubjectLabel,
   type BlindViewerVisibility,
+  type BlindYPromptParts,
 } from "./types";
 import {
   filterEligiblePool,
@@ -93,6 +99,7 @@ type BlindRunInfo = {
   xColumns: unknown[];
   releaseId: string;
   mediaAccessVersion: number;
+  bootstrapSfwR2Key: string | null;
 };
 
 type BlindStyleItemInfo = {
@@ -247,7 +254,7 @@ async function loadBlindSourceData(
   const viewRows = await fetchAllPaginated(async (from, to) => {
     const res = await supabase
       .from("run_view_index")
-      .select("run_dir,release_id,media_access_version")
+      .select("run_dir,release_id,media_access_version,bootstrap_sfw_r2_key")
       .order("run_dir", { ascending: true })
       .range(from, to);
     return { data: res.data, error: res.error };
@@ -255,7 +262,11 @@ async function loadBlindSourceData(
 
   const viewIndexByRunDir = new Map<
     string,
-    { releaseId: string; mediaAccessVersion: number }
+    {
+      releaseId: string;
+      mediaAccessVersion: number;
+      bootstrapSfwR2Key: string | null;
+    }
   >();
   for (const row of viewRows) {
     const runDir = row.run_dir;
@@ -271,7 +282,11 @@ async function loadBlindSourceData(
     ) {
       continue;
     }
-    viewIndexByRunDir.set(runDir, { releaseId, mediaAccessVersion });
+    viewIndexByRunDir.set(runDir, {
+      releaseId,
+      mediaAccessVersion,
+      bootstrapSfwR2Key: getNonEmptyString(row.bootstrap_sfw_r2_key),
+    });
   }
 
   const listRows = await fetchAllPaginated(async (from, to) => {
@@ -363,6 +378,7 @@ async function loadBlindSourceData(
       xColumns: runRow?.xColumns ?? [],
       releaseId: view.releaseId,
       mediaAccessVersion: view.mediaAccessVersion,
+      bootstrapSfwR2Key: view.bootstrapSfwR2Key,
     });
   }
 
@@ -601,21 +617,6 @@ function buildRevealedSampleImage(
   };
 }
 
-function unavailableSampleImage(
-  stableId: BlindRevealedSampleImage["stable_id"],
-): BlindRevealedSampleImage {
-  return {
-    stable_id: { ...stableId },
-    display_url: null,
-    thumb_url: null,
-    width: null,
-    height: null,
-    blurhash: null,
-    is_private: false,
-    unavailable: true,
-  };
-}
-
 export async function getBlindCatalog(
   request: Request,
 ): Promise<BlindCatalogResponse> {
@@ -765,6 +766,39 @@ function buildSubjectLabelMap(
   return labels;
 }
 
+async function loadRunYPromptPartsByRun(
+  runs: Map<string, BlindRunInfo>,
+  runDirs: readonly string[],
+): Promise<Map<string, Map<number, BlindYPromptParts>>> {
+  const result = new Map<string, Map<number, BlindYPromptParts>>();
+  try {
+    const { env } = getCloudflareContext();
+    const bucket = env.R2_PUBLIC_BUCKET;
+    const entries = await Promise.all(
+      runDirs.map(async (runDir) => {
+        const key = runs.get(runDir)?.bootstrapSfwR2Key;
+        if (!key || !key.startsWith("runs/")) return null;
+        try {
+          const object = await bucket.get(key);
+          if (!object) return null;
+          const parsed: unknown = JSON.parse(await object.text());
+          return [runDir, extractYPromptPartsFromBootstrap(parsed)] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const entry of entries) {
+      if (entry) {
+        result.set(entry[0], entry[1]);
+      }
+    }
+  } catch {
+    return result;
+  }
+  return result;
+}
+
 export async function revealBlindTestCombos(
   request: Request,
   body: BlindRevealRequest,
@@ -813,6 +847,11 @@ export async function revealBlindTestCombos(
     );
   }
 
+  const yPromptPartsByRun = await loadRunYPromptPartsByRun(
+    data.runs,
+    scopeRunDirs,
+  );
+
   const results: BlindRevealedCombo[] = [];
   for (const combo of body.combos) {
     const runInfo = data.runs.get(combo.run_dir);
@@ -823,70 +862,25 @@ export async function revealBlindTestCombos(
       styleItem && styleItem.styleKey === combo.style_key
         ? styleItem.label
         : "";
-    const pickedImages: BlindRevealedSampleImage[] = [];
-    const sampleImages: BlindRevealedSampleImage[] = [];
-    const sampleImageKeys = new Set<string>();
-
-    for (const pickedStableId of combo.picked_images) {
-      const candidate = candidatesByCell.get(
-        cellLookupKey(pickedStableId),
-      );
-      const selected =
-        candidate && runInfo
-          ? selectVisibleImageVariants(
-              candidate,
-              viewer.viewerVariant,
-            )
-          : null;
-      if (
-        !runInfo ||
-        !candidate ||
-        !selected ||
-        pickedStableId.run_dir !== combo.run_dir ||
-        pickedStableId.y_index !== combo.y_index ||
-        candidate.run_dir !== combo.run_dir ||
-        candidate.y_index !== combo.y_index ||
-        candidate.style_key !== combo.style_key ||
-        selected.display.cache_key !== pickedStableId.cache_key
-      ) {
-        pickedImages.push(unavailableSampleImage(pickedStableId));
-        continue;
-      }
-      const sample = buildRevealedSampleImage(
-        candidate,
-        viewer.viewerVariant,
-        urlBuilder,
-      );
-      if (!sample) {
-        pickedImages.push(unavailableSampleImage(pickedStableId));
-        continue;
-      }
-      pickedImages.push(sample);
-      const sampleKey = serializeStableImageId(sample.stable_id);
-      if (sampleImages.length < 3 && !sampleImageKeys.has(sampleKey)) {
-        sampleImageKeys.add(sampleKey);
-        sampleImages.push(sample);
-      }
-    }
-
     const comboPool =
       candidatesByRunY.get(
         styleLookupKey(combo.run_dir, combo.y_index),
       ) ?? [];
-    for (const candidate of comboPool) {
-      if (sampleImages.length >= 3) break;
-      if (candidate.style_key !== combo.style_key) continue;
-      const sample = buildRevealedSampleImage(
-        candidate,
-        viewer.viewerVariant,
-        urlBuilder,
-      );
-      if (!sample) continue;
-      const sampleKey = serializeStableImageId(sample.stable_id);
-      if (sampleImageKeys.has(sampleKey)) continue;
-      sampleImageKeys.add(sampleKey);
-      sampleImages.push(sample);
-    }
+    const images = assembleRevealedComboImages({
+      combo,
+      comboPool,
+      candidatesByCell,
+      hasRunInfo: runInfo !== undefined,
+      visibility: viewer.viewerVariant,
+      buildImage: (candidate) =>
+        buildRevealedSampleImage(
+          candidate,
+          viewer.viewerVariant,
+          urlBuilder,
+        ),
+    });
+    const yPromptParts =
+      yPromptPartsByRun.get(combo.run_dir)?.get(combo.y_index) ?? null;
 
     results.push({
       combo_id: combo.combo_id,
@@ -895,7 +889,7 @@ export async function revealBlindTestCombos(
       style_key: combo.style_key,
       y_index: combo.y_index,
       artist_label: artistLabel,
-      y_prompt_parts: null,
+      y_prompt_parts: yPromptParts,
       selected_subject_count: combo.selected_subject_count,
       selected_subject_labels: combo.selected_subject_keys.map(
         (subjectKey) =>
@@ -904,8 +898,9 @@ export async function revealBlindTestCombos(
       selected_count: combo.selected_count,
       shown_count: combo.shown_count,
       selection_rate: combo.selection_rate,
-      picked_images: pickedImages,
-      sample_images: sampleImages,
+      picked_images: images.picked_images,
+      sample_images: images.sample_images,
+      extra_sample_images: images.extra_sample_images,
     });
   }
 

@@ -8,6 +8,7 @@ import {
   type BlindInviteConfig,
   type BlindPickingFlowState,
   type BlindRankedCombo,
+  type BlindRelatedModelMatch,
   type BlindSessionState,
   type BlindSubmissionKind,
   type BlindTestMode,
@@ -79,12 +80,18 @@ export function getSubmissionKind(
   return submission.skipped === true ? "skipped" : "effective";
 }
 
+export function isEffectiveSubmission(
+  submission: BlindGroupSubmission,
+): boolean {
+  return submission.skipped !== true && submission.incomplete !== true;
+}
+
 export function countEffectiveSubmissions(
   submissions: BlindGroupSubmission[],
 ): number {
   let count = 0;
   for (const submission of submissions) {
-    if (getSubmissionKind(submission) === "effective") count += 1;
+    if (isEffectiveSubmission(submission)) count += 1;
   }
   return count;
 }
@@ -104,6 +111,9 @@ export function cloneSubmission(
   };
   if (submission.skipped !== undefined) {
     cloned.skipped = submission.skipped;
+  }
+  if (submission.incomplete !== undefined) {
+    cloned.incomplete = submission.incomplete;
   }
   return cloned;
 }
@@ -654,7 +664,7 @@ export function summarizeComboPreferences(
   };
 
   for (const submission of submissions) {
-    if (getSubmissionKind(submission) === "skipped") continue;
+    if (!isEffectiveSubmission(submission)) continue;
 
     const selectedSlots = new Set(submission.selected_slot_indexes);
     const comboOrderInSubmission: string[] = [];
@@ -741,12 +751,57 @@ export function aggregateBlindResults(
       if (a.selected_subject_count !== b.selected_subject_count) {
         return b.selected_subject_count - a.selected_subject_count;
       }
-      if (a.selection_rate !== b.selection_rate) {
-        return b.selection_rate - a.selection_rate;
-      }
+      // 交叉相乘比较选中率，避免等值分数（如 4/6 与 2/3）被浮点误差判成不等。
+      const rateDiff =
+        b.selected_count * a.shown_count - a.selected_count * b.shown_count;
+      if (rateDiff !== 0) return rateDiff;
       if (a.selected_count !== b.selected_count) {
         return b.selected_count - a.selected_count;
       }
       return a.first_selected_order - b.first_selected_order;
     });
+}
+
+export function partitionBlindResults<T>(
+  results: readonly T[],
+  topLimit = 3,
+): { topResults: T[]; remainingResults: T[] } {
+  const limit = Number.isFinite(topLimit)
+    ? Math.max(0, Math.floor(topLimit))
+    : 0;
+  return {
+    topResults: results.slice(0, limit),
+    remainingResults: results.slice(limit),
+  };
+}
+
+export function computeSameStyleRelations<
+  T extends {
+    combo_id: string;
+    style_key: string;
+    run_dir: string;
+    model_name?: string;
+  },
+>(results: readonly T[]): Record<string, BlindRelatedModelMatch[]> {
+  const relations: Record<string, BlindRelatedModelMatch[]> = {};
+  results.forEach((item, index) => {
+    const matches: BlindRelatedModelMatch[] = [];
+    results.forEach((other, otherIndex) => {
+      if (
+        otherIndex === index ||
+        other.combo_id === item.combo_id ||
+        other.style_key !== item.style_key
+      ) {
+        return;
+      }
+      matches.push({
+        combo_id: other.combo_id,
+        run_dir: other.run_dir,
+        model_name: other.model_name ?? other.run_dir,
+        rank: otherIndex + 1,
+      });
+    });
+    relations[item.combo_id] = matches;
+  });
+  return relations;
 }

@@ -108,6 +108,7 @@ export interface BlindGroupSubmission {
   }[];
   selected_slot_indexes: number[];
   skipped?: boolean;
+  incomplete?: boolean;
 }
 
 export interface BlindRankedCombo {
@@ -199,6 +200,13 @@ export interface BlindYPromptParts {
   common_prompt: string | null;
 }
 
+export interface BlindRelatedModelMatch {
+  combo_id: string;
+  run_dir: string;
+  model_name: string;
+  rank: number;
+}
+
 export interface BlindRevealedCombo {
   combo_id: string;
   run_dir: string;
@@ -214,6 +222,7 @@ export interface BlindRevealedCombo {
   selection_rate: number;
   picked_images: BlindRevealedSampleImage[];
   sample_images: BlindRevealedSampleImage[];
+  extra_sample_images?: BlindRevealedSampleImage[];
 }
 
 export interface BlindRevealRequest {

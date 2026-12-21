@@ -455,14 +455,20 @@ test("游客完成多组盲测并在揭晓前零来源泄漏", async ({ page }) 
   ).toBeVisible();
 
   const resultCards = page.getByTestId("blind-test-result-card");
+  await expect(resultCards).toHaveCount(3);
+  const remainingToggle = page.getByTestId("blind-test-toggle-remaining-btn");
+  await expect(remainingToggle).toContainText("展开其余 1 个组合");
+  await expect(remainingToggle).toHaveAttribute("aria-expanded", "false");
+  await remainingToggle.click();
+  await expect(remainingToggle).toHaveAttribute("aria-expanded", "true");
   await expect(resultCards).toHaveCount(4);
 
   await expect(resultCards.nth(0)).toContainText("Alpha Anime XL");
   await expect(resultCards.nth(0)).toContainText(
     "artist:alpha_one, soft lighting",
   );
-  await expect(resultCards.nth(0)).toContainText(
-    "跨 2 个题材选中 · 选中 2/3 次（67%）",
+  await expect(resultCards.nth(0).getByTestId("blind-test-result-reason")).toHaveText(
+    "在「站立」共 2 个题材中被选中 · 有效展示 3 次中选中 2 次",
   );
   await expect(resultCards.nth(1)).toContainText("Alpha Anime XL");
   await expect(resultCards.nth(1)).toContainText(
@@ -477,7 +483,7 @@ test("游客完成多组盲测并在揭晓前零来源泄漏", async ({ page }) 
     "artist:delta_four, cinematic",
   );
 
-  // 亲选图与样图，以及不可用图片占位
+  // 亲选图与样图，以及折叠的其余样图中的不可用图片占位
   await expect(resultCards.nth(0).getByText("亲选").first()).toBeVisible();
   await expect(resultCards.nth(0).getByText("样图").first()).toBeVisible();
   await expect(
@@ -485,6 +491,14 @@ test("游客完成多组盲测并在揭晓前零来源泄漏", async ({ page }) 
       .nth(0)
       .locator('img[alt^="Alpha Anime XL 下的画风展示图"]'),
   ).toHaveCount(3);
+  const extraSamplesToggle = resultCards
+    .nth(0)
+    .getByTestId("blind-test-toggle-extra-samples-btn");
+  await expect(extraSamplesToggle).toBeVisible();
+  await extraSamplesToggle.click();
+  await expect(
+    resultCards.nth(0).getByTestId("blind-test-extra-samples"),
+  ).toBeVisible();
   await expect(
     resultCards.nth(0).getByTestId("blind-test-result-image-unavailable"),
   ).toHaveText("该图片当前不可用");

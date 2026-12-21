@@ -519,11 +519,26 @@
     "resultArtistLabel": "画师串",
     "resultArtistPartLabel": "画师部分",
     "resultCommonPartLabel": "通用部分",
-    "resultStatsSummary": "跨 {subjects} 个题材选中 · 选中 {selected}/{shown} 次（{rate}%）",
+    "resultStatsSummary": "跨 {subjects} 个题材被选中 · 有效展示 {shown} 次中选中 {selected} 次",
+    "resultReasonNamed": "在「{subjects}」共 {count} 个题材中被选中 · 有效展示 {shown} 次中选中 {selected} 次",
+    "resultSubjectSeparator": "、",
     "resultPickedImagesTitle": "亲选图与样图",
     "resultPickedBadge": "亲选",
     "resultSampleBadge": "样图",
     "resultImageUnavailable": "该图片当前不可用",
-    "resultImageAlt": "{model} 下的画风展示图 {index}"
+    "resultImageAlt": "{model} 下的画风展示图 {index}",
+    "topResultsTitle": "排名靠前的组合",
+    "remainingResultsTitle": "其余选中的组合",
+    "remainingExpandButton": "展开其余 {count} 个组合",
+    "remainingCollapseButton": "收起其余 {count} 个组合",
+    "resultRelatedModelsLabel": "同一画师串的其他模型",
+    "resultCopyArtistButton": "复制画师串",
+    "resultCopyArtistPartButton": "复制画师部分",
+    "resultCopyCommonPartButton": "复制通用部分",
+    "resultCopiedButton": "已复制",
+    "resultCopySuccess": "已复制到剪贴板",
+    "resultCopyFailed": "复制失败，请手动复制",
+    "resultExtraSamplesExpand": "展开其余 {count} 张样图",
+    "resultExtraSamplesCollapse": "收起其余 {count} 张样图"
   }
 }

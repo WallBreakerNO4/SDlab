@@ -184,8 +184,34 @@ function isRevealedCombo(value: unknown): value is BlindRevealedCombo {
     Array.isArray(value.picked_images) &&
     value.picked_images.every(isRevealedSampleImage) &&
     Array.isArray(value.sample_images) &&
-    value.sample_images.every(isRevealedSampleImage)
+    value.sample_images.every(isRevealedSampleImage) &&
+    (value.extra_sample_images === undefined ||
+      (Array.isArray(value.extra_sample_images) &&
+        value.extra_sample_images.every(isRevealedSampleImage)))
   );
+}
+
+function normalizeRevealedCombo(combo: BlindRevealedCombo): BlindRevealedCombo {
+  return {
+    combo_id: combo.combo_id,
+    run_dir: combo.run_dir,
+    model_name: combo.model_name,
+    style_key: combo.style_key,
+    y_index: combo.y_index,
+    artist_label: combo.artist_label,
+    y_prompt_parts: combo.y_prompt_parts ?? null,
+    selected_subject_count: combo.selected_subject_count,
+    selected_subject_labels: combo.selected_subject_labels.map((label) => ({
+      zh: label.zh ?? null,
+      en: label.en ?? null,
+    })),
+    selected_count: combo.selected_count,
+    shown_count: combo.shown_count,
+    selection_rate: combo.selection_rate,
+    picked_images: combo.picked_images,
+    sample_images: combo.sample_images,
+    extra_sample_images: combo.extra_sample_images ?? [],
+  };
 }
 
 function parseBlindRevealResponse(value: unknown): BlindRevealResponse | null {
@@ -196,7 +222,7 @@ function parseBlindRevealResponse(value: unknown): BlindRevealResponse | null {
   const results: BlindRevealedCombo[] = [];
   for (const result of value.results) {
     if (!isRevealedCombo(result)) return null;
-    results.push(result);
+    results.push(normalizeRevealedCombo(result));
   }
   return { viewer_variant: value.viewer_variant, results };
 }
