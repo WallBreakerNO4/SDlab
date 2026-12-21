@@ -150,6 +150,14 @@ export function MobileNavSheet({
               {t("promptCodex")}
             </Link>
             <Link
+              href="/blind-test"
+              className={navLinkClass}
+              data-testid="mobile-nav-blind-test"
+              onClick={closeSheet}
+            >
+              {t("blindTest")}
+            </Link>
+            <Link
               href="/favorites"
               className={navLinkClass}
               onClick={closeSheet}

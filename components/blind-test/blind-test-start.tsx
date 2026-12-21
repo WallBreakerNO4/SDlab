@@ -1,6 +1,9 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { Share2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +13,10 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  buildBlindTestEntryUrl,
+  shareBlindTestEntry,
+} from "@/lib/blind-test/share";
 
 type BlindTestStartProps = {
   status: "loading" | "ready" | "error";
@@ -18,6 +25,9 @@ type BlindTestStartProps = {
   errorMessage: string | null;
   onStart: () => void;
   onRetryCatalog: () => void;
+  resumeSlot?: ReactNode;
+  optionsSlot?: ReactNode;
+  sessionScopeSlot?: ReactNode;
 };
 
 export function BlindTestStart({
@@ -27,8 +37,52 @@ export function BlindTestStart({
   errorMessage,
   onStart,
   onRetryCatalog,
+  resumeSlot,
+  optionsSlot,
+  sessionScopeSlot,
 }: BlindTestStartProps) {
   const t = useTranslations("blindTest");
+  const locale = useLocale();
+  const [justCopied, setJustCopied] = useState(false);
+  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimer.current) {
+        clearTimeout(copyResetTimer.current);
+      }
+    };
+  }, []);
+
+  async function handleShare() {
+    const url = buildBlindTestEntryUrl(window.location.origin, locale);
+    const result = await shareBlindTestEntry({
+      url,
+      title: t("shareEntryTitle"),
+      text: t("tagline"),
+    });
+
+    if (result.status === "shared") {
+      toast.success(t("shareSuccess"));
+      return;
+    }
+    if (result.status === "cancelled") {
+      return;
+    }
+    if (result.status === "copied") {
+      toast.success(t("shareCopied"));
+      setJustCopied(true);
+      if (copyResetTimer.current) {
+        clearTimeout(copyResetTimer.current);
+      }
+      copyResetTimer.current = setTimeout(() => {
+        setJustCopied(false);
+        copyResetTimer.current = null;
+      }, 2000);
+      return;
+    }
+    toast.error(t("shareFailed"));
+  }
 
   return (
     <section
@@ -43,6 +97,12 @@ export function BlindTestStart({
           {t("tagline")}
         </p>
       </div>
+
+      {resumeSlot ? (
+        <div data-testid="blind-test-resume-slot" className="flex flex-col gap-3">
+          {resumeSlot}
+        </div>
+      ) : null}
 
       {status === "loading" ? (
         <div
@@ -88,9 +148,9 @@ export function BlindTestStart({
         </Empty>
       ) : null}
 
-      {status === "ready" && canStart ? (
-        <div className="flex flex-col gap-3">
-          <div>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {status === "ready" && canStart ? (
             <Button
               type="button"
               size="lg"
@@ -101,16 +161,44 @@ export function BlindTestStart({
             >
               {isStarting ? t("startingButton") : t("startButton")}
             </Button>
-          </div>
-          {errorMessage ? (
-            <p
-              role="alert"
-              data-testid="blind-test-error"
-              className="text-xs text-destructive"
-            >
-              {errorMessage}
-            </p>
           ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            className="min-h-11 px-5 font-mono text-xs uppercase tracking-[0.15em]"
+            data-testid="blind-test-share-btn"
+            onClick={() => void handleShare()}
+          >
+            <Share2 className="size-3.5" aria-hidden="true" />
+            {justCopied
+              ? t("shareEntryCopiedButton")
+              : t("shareEntryButton")}
+          </Button>
+        </div>
+        {status === "ready" && canStart && errorMessage ? (
+          <p
+            role="alert"
+            data-testid="blind-test-error"
+            className="text-xs text-destructive"
+          >
+            {errorMessage}
+          </p>
+        ) : null}
+      </div>
+
+      {optionsSlot ? (
+        <div data-testid="blind-test-options-slot" className="flex flex-col gap-3">
+          {optionsSlot}
+        </div>
+      ) : null}
+
+      {sessionScopeSlot ? (
+        <div
+          data-testid="blind-test-session-scope-slot"
+          className="flex flex-col gap-3"
+        >
+          {sessionScopeSlot}
         </div>
       ) : null}
     </section>

@@ -2,18 +2,21 @@
 
 import { useTranslations } from "next-intl";
 import { useState } from "react";
+import { ArrowRight } from "lucide-react";
 
 import { ModelCard } from "@/components/home/model-card";
 import { MasonryGrid } from "@/components/ui/masonry-grid";
 import { PreviewDialog } from "@/components/home/preview-dialog";
 import type { HomepagePreviewItem } from "@/components/home/preview-dialog";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Link } from "@/i18n/navigation";
 
 import type { RunSummary } from "@/lib/comfyui-types";
 
@@ -76,6 +79,17 @@ export default function HomePageClient({
           <p className="text-sm sm:text-base md:text-xl text-muted-foreground leading-relaxed max-w-2xl font-light">
             {t("subtitle")}
           </p>
+
+          <Button
+            asChild
+            size="lg"
+            className="min-h-11 px-5 font-mono text-xs uppercase tracking-[0.15em]"
+          >
+            <Link href="/blind-test" data-testid="home-hero-blind-test-cta">
+              {t("discoverStyleCta")}
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
         </section>
 
         {/* Models Section */}
