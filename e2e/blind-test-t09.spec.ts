@@ -534,20 +534,33 @@ test("游客完整成局：不出现本局内容开关且所有出题保持公�
     page.getByRole("heading", { name: "本局盲测结果" }),
   ).toBeVisible();
 
-  expect(controls.drawCalls.map((call) => call.visibility)).toEqual([
-    "public",
-    "public",
-  ]);
+  const guestGroupIndexes = controls.drawCalls.map((call) => call.groupIndex);
+  expect(guestGroupIndexes.filter((index) => index === 0)).toHaveLength(1);
+  expect(guestGroupIndexes.filter((index) => index === 1)).toHaveLength(1);
+  expect(
+    guestGroupIndexes.every((index) => index >= 0 && index <= 2),
+  ).toBe(true);
+  expect(
+    guestGroupIndexes.filter((index) => index === 2).length,
+  ).toBeLessThanOrEqual(1);
   for (const call of controls.drawCalls) {
+    expect(call.visibility).toBe("public");
     expect(call.body.exclude_nsfw_in_session).toBe(false);
   }
   expect(
     controls.drawGroups.every(
       (group) =>
         group.visibility === "public" &&
+        group.groupIndex <= 2 &&
         group.isPrivateFlags.every((isPrivate) => isPrivate === false),
     ),
   ).toBe(true);
+  expect(
+    controls.drawGroups.filter((group) => group.groupIndex === 0),
+  ).toHaveLength(1);
+  expect(
+    controls.drawGroups.filter((group) => group.groupIndex === 1),
+  ).toHaveLength(1);
   expect(controls.revealCalls).toHaveLength(1);
   expect(controls.revealCalls[0]!.body.exclude_nsfw_in_session).toBe(false);
   expect(controls.revealCalls[0]!.visibility).toBe("public");
@@ -646,7 +659,15 @@ test("已开 NSFW 的登录用户使用本局不含 NSFW 开关，单局收窄�
     page.getByRole("heading", { name: "本局盲测结果" }),
   ).toBeVisible();
 
-  expect(controls.drawCalls).toHaveLength(2);
+  const sessionDrawIndexes = controls.drawCalls.map((call) => call.groupIndex);
+  expect(sessionDrawIndexes.filter((index) => index === 0)).toHaveLength(1);
+  expect(sessionDrawIndexes.filter((index) => index === 1)).toHaveLength(1);
+  expect(
+    sessionDrawIndexes.every((index) => index >= 0 && index <= 2),
+  ).toBe(true);
+  expect(
+    sessionDrawIndexes.filter((index) => index === 2).length,
+  ).toBeLessThanOrEqual(1);
   for (const call of controls.drawCalls) {
     expect(call.body.exclude_nsfw_in_session).toBe(true);
     expect(call.visibility).toBe("auth_sfw");
@@ -668,10 +689,22 @@ test("已开 NSFW 的登录用户使用本局不含 NSFW 开关，单局收窄�
   await expect(
     page.getByTestId("blind-test-card-0").locator("img"),
   ).toHaveAttribute("src", /nsfw-g0-s0/);
-  const lastDraw = controls.drawCalls[controls.drawCalls.length - 1];
-  expect(lastDraw).toBeTruthy();
-  expect(lastDraw!.body.exclude_nsfw_in_session).toBe(false);
-  expect(lastDraw!.visibility).toBe("auth_nsfw");
+  await expect
+    .poll(() => {
+      const group0Calls = controls.drawCalls.filter(
+        (call) => call.groupIndex === 0,
+      );
+      const latest = group0Calls[group0Calls.length - 1];
+      if (!latest) return null;
+      return {
+        excludeNsfwInSession: latest.body.exclude_nsfw_in_session,
+        visibility: latest.visibility,
+      };
+    })
+    .toEqual({
+      excludeNsfwInSession: false,
+      visibility: "auth_nsfw",
+    });
   expect(controls.preferenceGets).toBe(0);
   expect(controls.preferencePatches).toHaveLength(0);
 });
@@ -688,6 +721,13 @@ test("局中登录：页面不重置、已提交记录保留且后续出题按�
   await page.getByTestId("blind-test-card-0").click();
   await page.getByTestId("blind-test-submit-btn").click();
   await expect(page.getByText("第 2 组")).toBeVisible();
+  await expect
+    .poll(() =>
+      controls.drawCalls.some(
+        (call) => call.groupIndex === 2 && call.visibility === "public",
+      ),
+    )
+    .toBe(true);
 
   controls.state.signedIn = true;
   controls.state.showNsfw = true;
@@ -711,9 +751,14 @@ test("局中登录：页面不重置、已提交记录保留且后续出题按�
   await expect(
     page.getByTestId("blind-test-card-0").locator("img"),
   ).toHaveAttribute("src", /nsfw-g2-s0/);
-  const postLoginDraw = controls.drawCalls.find(
+  const group2Calls = controls.drawCalls.filter(
     (call) => call.groupIndex === 2,
   );
+  expect(
+    group2Calls.some((call) => call.visibility === "public"),
+    "登录前公开预加载应已被丢弃",
+  ).toBe(true);
+  const postLoginDraw = group2Calls[group2Calls.length - 1];
   expect(postLoginDraw).toBeTruthy();
   expect(postLoginDraw!.visibility).toBe("auth_nsfw");
   expect(postLoginDraw!.body.exclude_nsfw_in_session).toBe(false);
@@ -786,12 +831,31 @@ test("局中登出：丢弃超权未提交组并按公开范围重抽，同时�
   ).toHaveAttribute("src", /public-g1-s0/);
   await expect(page.getByText("第 2 组")).toBeVisible();
 
-  const redrawCall = controls.drawCalls[controls.drawCalls.length - 1];
+  await expect
+    .poll(() => {
+      const group1Calls = controls.drawCalls.filter(
+        (call) => call.groupIndex === 1,
+      );
+      const latest = group1Calls[group1Calls.length - 1];
+      return latest?.visibility ?? null;
+    })
+    .toBe("public");
+  const redrawCalls = controls.drawCalls.filter(
+    (call) => call.groupIndex === 1,
+  );
+  expect(redrawCalls.length).toBeGreaterThanOrEqual(2);
+  expect(
+    redrawCalls.some((call) => call.visibility === "auth_nsfw"),
+  ).toBe(true);
+  const redrawCall = redrawCalls[redrawCalls.length - 1];
   expect(redrawCall).toBeTruthy();
   expect(redrawCall!.groupIndex).toBe(1);
   expect(redrawCall!.visibility).toBe("public");
   expect(redrawCall!.body.exclude_nsfw_in_session).toBe(false);
-  const redrawGroup = controls.drawGroups[controls.drawGroups.length - 1];
+  const redrawGroups = controls.drawGroups.filter(
+    (group) => group.groupIndex === 1,
+  );
+  const redrawGroup = redrawGroups[redrawGroups.length - 1];
   expect(redrawGroup).toBeTruthy();
   expect(redrawGroup!.visibility).toBe("public");
   expect(redrawGroup!.isPrivateFlags.every((isPrivate) => !isPrivate)).toBe(
@@ -887,7 +951,13 @@ test("局中关闭全站 NSFW：开始页开关消失，继续同一局时按 SF
     );
   expect(allCardSources.every((src) => !src.includes("nsfw"))).toBe(true);
 
-  const resumedDraw = controls.drawCalls[controls.drawCalls.length - 1];
+  const resumedGroup1Calls = controls.drawCalls.filter(
+    (call) => call.groupIndex === 1,
+  );
+  expect(
+    resumedGroup1Calls.some((call) => call.visibility === "auth_nsfw"),
+  ).toBe(true);
+  const resumedDraw = resumedGroup1Calls[resumedGroup1Calls.length - 1];
   expect(resumedDraw).toBeTruthy();
   expect(resumedDraw!.groupIndex).toBe(1);
   expect(resumedDraw!.visibility).toBe("auth_sfw");

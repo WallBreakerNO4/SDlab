@@ -591,10 +591,37 @@ async function submitDislikeAll(page: Page): Promise<void> {
   await page.getByTestId("blind-test-dislike-all-btn").click();
 }
 
+type DrawHistoryKind = "preload" | "fresh";
+
+function findDisplayedDrawCall(
+  controls: MockControls,
+  groupIndex: number,
+): DrawCallRecord | undefined {
+  const candidates = controls.drawCalls.filter(
+    (call) =>
+      call.body.replace_slot == null &&
+      call.status === 200 &&
+      call.parsed?.group_index === groupIndex,
+  );
+  return candidates[candidates.length - 1];
+}
+
+function countDrawCallsThrough(
+  controls: MockControls,
+  maxGroupIndex: number,
+): number {
+  return controls.drawCalls.filter(
+    (call) =>
+      call.parsed !== null &&
+      (call.parsed.group_index ?? 0) <= maxGroupIndex,
+  ).length;
+}
+
 function expectDrawCallMatchesHistory(
   call: DrawCallRecord | undefined,
   expectedSubmissions: BlindGroupSubmission[],
   expectedGroupIndex: number,
+  historyKind: DrawHistoryKind,
 ): Record<string, BlindComboHistoryEntry> {
   expect(call, `缺少 group_index=${expectedGroupIndex} 的抽题调用`).toBeDefined();
   if (!call) return {};
@@ -604,8 +631,14 @@ function expectDrawCallMatchesHistory(
     parseBlindDrawRequest(call.body),
     "抽题请求体应通过真实 parseBlindDrawRequest 校验",
   ).not.toBeNull();
+  // 预加载在展示上一组、提交之前发出，combo_history 不含尚未提交的上一组；
+  // 非预加载（首组或提交后重抽）才携带完整已提交历史。
+  const historySubmissions =
+    historyKind === "preload"
+      ? expectedSubmissions.slice(0, Math.max(0, expectedGroupIndex - 1))
+      : expectedSubmissions.slice(0, expectedGroupIndex);
   const expectedHistory =
-    deriveComboHistoryFromSubmissions(expectedSubmissions);
+    deriveComboHistoryFromSubmissions(historySubmissions);
   expect(call.body.combo_history).toEqual(expectedHistory);
   expect(call.parsed?.combo_history).toEqual(expectedHistory);
   return expectedHistory;
@@ -625,6 +658,7 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
   let selectedComboId = "";
   let selectedRunDir = "";
   let selectedStyleKey = "";
+  let firstSubjectKey = "";
   const crossModelTargets: string[] = [];
 
   for (let groupIndex = 0; groupIndex < 9; groupIndex += 1) {
@@ -632,11 +666,12 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
     await expectCandidateImagesLoaded(page);
     await expectNoSourceLeak(page, controls.forbiddenUiStrings);
 
-    const call = controls.drawCalls[groupIndex];
+    const call = findDisplayedDrawCall(controls, groupIndex);
     const expectedHistory = expectDrawCallMatchesHistory(
       call,
       submissions,
       groupIndex,
+      groupIndex === 0 ? "fresh" : "preload",
     );
     expect(call?.body.mode).toBe("free");
     expect(call?.body.target_run_dir).toBeNull();
@@ -650,7 +685,7 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
       );
     }
 
-    const group = controls.returnedGroups[groupIndex];
+    const group = call?.returnedGroup;
     expect(group, `缺少第 ${groupIndex + 1} 组抽题结果`).toBeDefined();
     if (!group) continue;
     expect(group.group_index).toBe(groupIndex);
@@ -674,6 +709,7 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
       selectedStyleKey = chosen.candidate.style_key;
       selectedRunDir = chosen.candidate.run_dir;
       selectedComboId = makeComboId(selectedRunDir, selectedStyleKey);
+      firstSubjectKey = group.subject_key;
       const modelsWithStyle = new Set(
         controls.pool
           .filter((candidate) => candidate.style_key === selectedStyleKey)
@@ -691,7 +727,9 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
             .map((candidate) => candidate.subject_key),
         ).size,
       ).toBeGreaterThanOrEqual(2);
-      expect(controls.drawCalls[0]?.body.combo_history).toEqual({});
+      expect(
+        findDisplayedDrawCall(controls, 0)?.body.combo_history,
+      ).toEqual({});
 
       await submitSelectedSlot(page, chosen.slot_index);
       submissions.push(
@@ -701,7 +739,7 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
     }
 
     if (groupIndex === 5) {
-      const firstGroup = controls.returnedGroups[0];
+      const firstGroup = findDisplayedDrawCall(controls, 0)?.returnedGroup;
       expect(firstGroup).toBeDefined();
       if (!firstGroup) continue;
       const comboEntry = expectedHistory[selectedComboId];
@@ -743,17 +781,31 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
     if (groupIndex > 5) {
       const comboEntry = expectedHistory[selectedComboId];
       expect(comboEntry).toBeDefined();
-      expect(
-        comboEntry?.selected_subject_keys.length,
-        "复选选中后 combo_history 应累计跨 ≥2 题材",
-      ).toBeGreaterThanOrEqual(2);
-      expect(new Set(comboEntry?.selected_subject_keys ?? []).size).toBe(
-        comboEntry?.selected_subject_keys.length,
-      );
+      if (groupIndex === 6) {
+        // 第 7 组预加载发生在第 6 组复选提交之前，历史仍只含第 1 组选中
+        expect(
+          comboEntry?.selected_subject_keys,
+          "复选提交前的预加载历史仅含首组选中题材",
+        ).toEqual([firstSubjectKey]);
+      } else {
+        expect(
+          comboEntry?.selected_subject_keys.length,
+          "复选选中后后续预加载 combo_history 应累计跨 ≥2 题材",
+        ).toBeGreaterThanOrEqual(2);
+        expect(new Set(comboEntry?.selected_subject_keys ?? []).size).toBe(
+          comboEntry?.selected_subject_keys.length,
+        );
+      }
 
       const crossSlots = group.candidates.filter(
         (item) => item.slot_kind === "cross_model",
       );
+      if (groupIndex === 6) {
+        expect(
+          crossSlots,
+          "复选提交前的预加载历史未累计跨题材选中，不触发跨模型探索",
+        ).toHaveLength(0);
+      }
       expect(
         crossSlots.length,
         "每组最多 1 个 cross_model 槽位",
@@ -784,18 +836,52 @@ test("自由探索连续 9 组触发跨题材复选与跨模型探索且全程�
 
   expect(crossModelTargets.length).toBeGreaterThanOrEqual(1);
   expect(new Set(crossModelTargets).size).toBe(crossModelTargets.length);
-  expect(controls.drawCalls).toHaveLength(9);
-  expect(controls.returnedGroups).toHaveLength(9);
+  const finalDrawIndexes = controls.drawCalls.map(
+    (call) => call.parsed?.group_index,
+  );
+  for (let groupIndex = 0; groupIndex < 9; groupIndex += 1) {
+    expect(
+      finalDrawIndexes.filter((index) => index === groupIndex),
+    ).toHaveLength(1);
+    expect(
+      findDisplayedDrawCall(controls, groupIndex)?.returnedGroup?.group_index,
+    ).toBe(groupIndex);
+  }
+  expect(
+    finalDrawIndexes.every(
+      (index) => typeof index === "number" && index >= 0 && index <= 9,
+    ),
+  ).toBe(true);
+  expect(
+    finalDrawIndexes.filter((index) => index === 9).length,
+  ).toBeLessThanOrEqual(1);
   for (const call of controls.drawCalls) {
     expect(call.status).toBe(200);
     expect(call.body.mode).toBe("free");
     expect(call.body.target_run_dir).toBeNull();
   }
+  const firstFiveGroups = Array.from(
+    { length: 5 },
+    (_, groupIndex) => findDisplayedDrawCall(controls, groupIndex)?.returnedGroup,
+  );
   expect(
-    controls.returnedGroups
-      .slice(0, 5)
-      .flatMap((group) => group.candidates)
-      .every((item) => item.slot_kind === "new"),
+    firstFiveGroups.every(
+      (group) =>
+        group !== null &&
+        group !== undefined &&
+        group.candidates.every((item) => item.slot_kind === "new"),
+    ),
+  ).toBe(true);
+  const returnedGroupIndexes = controls.returnedGroups.map(
+    (group) => group.group_index,
+  );
+  for (let groupIndex = 0; groupIndex < 9; groupIndex += 1) {
+    expect(
+      returnedGroupIndexes.filter((index) => index === groupIndex),
+    ).toHaveLength(1);
+  }
+  expect(
+    returnedGroupIndexes.every((index) => index >= 0 && index <= 9),
   ).toBe(true);
 });
 
@@ -812,7 +898,7 @@ test("回退改选后复选池随历史重算移除且不重组已展示的下�
   await expect(page.getByText("第 1 组")).toBeVisible();
   await expectCandidateImagesLoaded(page);
   await expectNoSourceLeak(page, controls.forbiddenUiStrings);
-  const group0 = controls.returnedGroups[0];
+  const group0 = findDisplayedDrawCall(controls, 0)?.returnedGroup;
   expect(group0).toBeDefined();
   if (!group0) return;
   const chosen = group0.candidates[0];
@@ -831,21 +917,51 @@ test("回退改选后复选池随历史重算移除且不重组已展示的下�
   await expect(page.getByText("第 2 组")).toBeVisible();
   await expectCandidateImagesLoaded(page);
   await expectNoSourceLeak(page, controls.forbiddenUiStrings);
-  const group1 = controls.returnedGroups[1];
+  const group1 = findDisplayedDrawCall(controls, 1)?.returnedGroup;
   expect(group1).toBeDefined();
   if (!group1) return;
-  expect(controls.drawCalls).toHaveLength(2);
-  const preRollbackHistory = expectDrawCallMatchesHistory(
-    controls.drawCalls[1],
+  const preRollbackGroupIndexes = controls.drawCalls.map(
+    (call) => call.parsed?.group_index,
+  );
+  expect(preRollbackGroupIndexes.filter((index) => index === 0)).toHaveLength(
+    1,
+  );
+  expect(preRollbackGroupIndexes.filter((index) => index === 1)).toHaveLength(
+    1,
+  );
+  expect(
+    preRollbackGroupIndexes.every(
+      (index) => typeof index === "number" && index >= 0 && index <= 2,
+    ),
+  ).toBe(true);
+  expectDrawCallMatchesHistory(
+    findDisplayedDrawCall(controls, 1),
     submissions,
     1,
+    "preload",
+  );
+  await expect
+    .poll(() =>
+      controls.drawCalls.some(
+        (call) =>
+          call.status === 200 &&
+          call.parsed?.group_index === 2 &&
+          call.returnedGroup !== null,
+      ),
+    )
+    .toBe(true);
+  const preRollbackHistory = expectDrawCallMatchesHistory(
+    findDisplayedDrawCall(controls, 2),
+    submissions,
+    2,
+    "preload",
   );
   expect(
     preRollbackHistory[cancelledComboId]?.selected_subject_keys,
   ).toEqual([firstSubjectKey]);
 
   const sourcesBeforeRollback = await readCandidateImageSources(page);
-  const drawCallsBeforeRollback = controls.drawCalls.length;
+  const drawCallsThrough1BeforeRollback = countDrawCallsThrough(controls, 1);
 
   await page.getByTestId("blind-test-rollback-btn").click();
   await expect(page.getByText("第 1 组")).toBeVisible();
@@ -879,7 +995,23 @@ test("回退改选后复选池随历史重算移除且不重组已展示的下�
   expect(await readCandidateImageSources(page)).toEqual(
     sourcesBeforeRollback,
   );
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback);
+  expect(countDrawCallsThrough(controls, 1)).toBe(
+    drawCallsThrough1BeforeRollback,
+  );
+  expect(
+    controls.drawCalls.filter((call) => call.parsed?.group_index === 0),
+  ).toHaveLength(1);
+  expect(
+    controls.drawCalls.filter((call) => call.parsed?.group_index === 1),
+  ).toHaveLength(1);
+  expect(
+    controls.drawCalls.every(
+      (call) =>
+        call.parsed !== null &&
+        (call.parsed.group_index ?? 0) >= 0 &&
+        (call.parsed.group_index ?? 0) <= 2,
+    ),
+  ).toBe(true);
 
   submissions[0] = buildSubmission(group0, [], false);
 
@@ -891,11 +1023,12 @@ test("回退改选后复选池随历史重算移除且不重组已展示的下�
     await expectCandidateImagesLoaded(page);
     await expectNoSourceLeak(page, controls.forbiddenUiStrings);
 
-    const call = controls.drawCalls[groupIndex];
+    const call = findDisplayedDrawCall(controls, groupIndex);
     const history = expectDrawCallMatchesHistory(
       call,
       submissions,
       groupIndex,
+      "preload",
     );
     expect(
       history[cancelledComboId]?.selected_subject_keys,
@@ -907,7 +1040,7 @@ test("回退改选后复选池随历史重算移除且不重组已展示的下�
       last_shown_group_index: 0,
     });
 
-    const group = controls.returnedGroups[groupIndex];
+    const group = call?.returnedGroup;
     expect(group).toBeDefined();
     if (!group) continue;
 
@@ -939,9 +1072,21 @@ test("回退改选后复选池随历史重算移除且不重组已展示的下�
     submissions.push(buildSubmission(group, [], false));
   }
 
-  expect(controls.drawCalls.map((call) => call.body.group_index)).toEqual([
-    0, 1, 2, 3, 4, 5,
-  ]);
+  const finalDrawIndexes = controls.drawCalls.map(
+    (call) => call.parsed?.group_index,
+  );
+  for (const expectedIndex of [0, 1, 3, 4, 5]) {
+    expect(
+      finalDrawIndexes.filter((index) => index === expectedIndex),
+    ).toHaveLength(1);
+  }
+  // 回退前第 3 组的旧预加载被丢弃，回退保存后重新预加载第 3 组
+  expect(finalDrawIndexes.filter((index) => index === 2)).toHaveLength(2);
+  expect(
+    finalDrawIndexes.every(
+      (index) => typeof index === "number" && index >= 0 && index <= 6,
+    ),
+  ).toBe(true);
   for (const call of controls.drawCalls) {
     expect(call.status).toBe(200);
     expect(call.body.mode).toBe("free");
@@ -983,11 +1128,12 @@ test("指定单模型模式支持跨题材复选但绝不触发跨模型探索",
     await expectCandidateImagesLoaded(page);
     await expectNoSourceLeak(page, controls.forbiddenUiStrings);
 
-    const call = controls.drawCalls[groupIndex];
+    const call = findDisplayedDrawCall(controls, groupIndex);
     const expectedHistory = expectDrawCallMatchesHistory(
       call,
       submissions,
       groupIndex,
+      groupIndex === 0 ? "fresh" : "preload",
     );
     expect(call?.body.mode).toBe("model");
     expect(call?.body.target_run_dir).toBe(targetRunDir);
@@ -1001,7 +1147,7 @@ test("指定单模型模式支持跨题材复选但绝不触发跨模型探索",
       );
     }
 
-    const group = controls.returnedGroups[groupIndex];
+    const group = call?.returnedGroup;
     expect(group).toBeDefined();
     if (!group) continue;
     expect(group.candidates).toHaveLength(4);
@@ -1074,13 +1220,18 @@ test("指定单模型模式支持跨题材复选但绝不触发跨模型探索",
     }
 
     if (groupIndex > 5) {
-      expect(
-        expectedHistory[selectedComboId]?.selected_subject_keys.length,
-      ).toBeGreaterThanOrEqual(2);
-      expect(
-        new Set(expectedHistory[selectedComboId]?.selected_subject_keys)
-          .size,
-      ).toBeGreaterThanOrEqual(2);
+      const selectedHistory =
+        expectedHistory[selectedComboId]?.selected_subject_keys;
+      expect(selectedHistory).toBeDefined();
+      if (groupIndex === 6) {
+        expect(
+          selectedHistory,
+          "复选提交前的预加载历史仅含首组选中题材",
+        ).toEqual([selectedSubjectKey]);
+      } else {
+        expect(selectedHistory?.length).toBeGreaterThanOrEqual(2);
+        expect(new Set(selectedHistory).size).toBeGreaterThanOrEqual(2);
+      }
     }
 
     if (groupIndex === 8) {
@@ -1091,8 +1242,24 @@ test("指定单模型模式支持跨题材复选但绝不触发跨模型探索",
     submissions.push(buildSubmission(group, [], false));
   }
 
-  expect(controls.drawCalls).toHaveLength(9);
-  expect(controls.returnedGroups).toHaveLength(9);
+  const finalDrawIndexes = controls.drawCalls.map(
+    (call) => call.parsed?.group_index,
+  );
+  for (let groupIndex = 0; groupIndex < 9; groupIndex += 1) {
+    expect(
+      finalDrawIndexes.filter((index) => index === groupIndex),
+    ).toHaveLength(1);
+    const call = findDisplayedDrawCall(controls, groupIndex);
+    expect(call?.returnedGroup?.group_index).toBe(groupIndex);
+  }
+  expect(
+    finalDrawIndexes.every(
+      (index) => typeof index === "number" && index >= 0 && index <= 9,
+    ),
+  ).toBe(true);
+  expect(
+    finalDrawIndexes.filter((index) => index === 9).length,
+  ).toBeLessThanOrEqual(1);
   for (const call of controls.drawCalls) {
     expect(call.status).toBe(200);
     expect(call.body.mode).toBe("model");

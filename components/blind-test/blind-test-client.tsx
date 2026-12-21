@@ -2732,7 +2732,7 @@ export function BlindTestClient() {
               <Button
                 type="button"
                 size="sm"
-                className="min-h-9 px-3"
+                className="min-h-11 px-3 md:min-h-9"
                 data-testid="blind-test-pending-login-btn"
                 onClick={handleGuestResultLogin}
               >
@@ -2742,7 +2742,7 @@ export function BlindTestClient() {
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-h-9 px-3"
+                className="min-h-11 px-3 md:min-h-9"
                 data-testid="blind-test-clear-pending-btn"
                 onClick={handleClearPendingFavoriteIntent}
               >
@@ -2764,7 +2764,7 @@ export function BlindTestClient() {
             type="button"
             variant="outline"
             size="sm"
-            className="min-h-9 shrink-0 px-3"
+            className="min-h-11 shrink-0 px-3 md:min-h-9"
             data-testid="blind-test-guest-login-btn"
             onClick={handleGuestResultLogin}
           >
@@ -2789,7 +2789,7 @@ export function BlindTestClient() {
       <div
         className={cn(
           phase === "picking"
-            ? "mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col px-2 py-2 sm:px-4 sm:py-3 md:px-6 md:py-4"
+            ? "mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 sm:px-4 sm:pt-[max(0.75rem,env(safe-area-inset-top))] sm:pb-3 md:px-6 md:pt-[max(1rem,env(safe-area-inset-top))] md:pb-4"
             : "mx-auto flex w-full max-w-6xl flex-col px-4 py-6 md:px-8 md:py-10",
         )}
       >

@@ -210,6 +210,8 @@ function CandidateCard({
           ) : null}
           {statusText ? (
             <div
+              role="status"
+              aria-live="polite"
               className={cn(
                 "pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-3 text-center",
                 status !== "loading" && "bg-background/80",
@@ -252,7 +254,7 @@ function CandidateCard({
           type="button"
           size="sm"
           variant="outline"
-          className="mt-2 min-h-9"
+          className="mt-2 min-h-11 md:min-h-9"
           data-testid={`blind-test-card-retry-${slotIndex}`}
           disabled={interactionBlocked}
           onClick={() => onRetrySlotImage(slotIndex, stableKey)}
@@ -513,7 +515,7 @@ export function BlindTestStage({
   const keyboardHint = (
     <span
       data-testid="blind-test-keyboard-hint"
-      className="hidden min-w-0 truncate font-mono text-[10px] text-muted-foreground md:flex"
+      className="hidden min-w-0 truncate font-mono text-[10px] text-muted-foreground [@media(min-width:768px)_and_(min-height:501px)]:flex"
     >
       {t("keyboardHint")}
     </span>
@@ -526,7 +528,7 @@ export function BlindTestStage({
         data-blind-test-immersive="true"
         className="flex h-full min-h-0 w-full flex-col gap-3"
       >
-        <header className="flex shrink-0 flex-col gap-1.5 border-b border-border/40 pb-2">
+        <header className="flex shrink-0 flex-col gap-1.5 border-b border-border/40 pb-2 [@media(min-width:640px)_and_(max-height:500px)]:pb-1">
           <div className="flex min-h-11 items-center justify-between gap-2">
             {exitButton}
             <span className="min-w-0 truncate font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
@@ -612,7 +614,7 @@ export function BlindTestStage({
         <Button
           type="button"
           size="sm"
-          className="min-h-10 px-4"
+          className="min-h-11 px-4 md:min-h-10"
           data-testid="blind-test-network-retry-btn"
           disabled={isDrawing || isRevealing}
           onClick={onRetryNetwork}
@@ -623,7 +625,7 @@ export function BlindTestStage({
           type="button"
           size="sm"
           variant="outline"
-          className="min-h-10 px-4"
+          className="min-h-11 px-4 md:min-h-10"
           data-testid="blind-test-early-settle-btn"
           disabled={isDrawing || isRevealing}
           onClick={onEarlySettle}
@@ -669,10 +671,10 @@ export function BlindTestStage({
     <section
       data-testid="blind-test-stage"
       data-blind-test-immersive="true"
-      className="flex h-full min-h-0 w-full flex-col gap-2"
+      className="flex h-full min-h-0 w-full flex-col gap-2 [@media(min-width:640px)_and_(max-height:500px)]:gap-1"
     >
       {networkErrorPanel}
-      <header className="flex shrink-0 flex-col gap-1.5 border-b border-border/40 pb-2">
+      <header className="flex shrink-0 flex-col gap-1.5 border-b border-border/40 pb-2 [@media(min-width:640px)_and_(max-height:500px)]:pb-1">
         <div className="flex min-h-11 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             {exitButton}
@@ -706,7 +708,7 @@ export function BlindTestStage({
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div
           ref={gridRef}
-          className="grid h-full min-h-[220px] grid-cols-2 grid-rows-2 gap-2 sm:gap-3 xl:grid-cols-4 xl:grid-rows-1"
+          className="grid h-full min-h-0 grid-cols-2 grid-rows-2 gap-2 sm:gap-3 [@media(min-width:640px)_and_(max-height:500px)]:grid-cols-4 [@media(min-width:640px)_and_(max-height:500px)]:grid-rows-1 xl:grid-cols-4 xl:grid-rows-1"
         >
           {candidates.map((candidate) => {
             const stableKey = serializeStableImageId(candidate.stable_id);
@@ -744,7 +746,7 @@ export function BlindTestStage({
         </p>
       ) : null}
 
-      <div className="flex shrink-0 flex-col gap-2 border-t border-border/50 bg-background/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="flex shrink-0 flex-col gap-2 border-t border-border/50 bg-background/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between [@media(min-width:640px)_and_(max-height:500px)]:pt-1">
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
           <Button
             type="button"

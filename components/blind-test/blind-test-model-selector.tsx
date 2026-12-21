@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef, type KeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -32,10 +33,44 @@ export function BlindTestModelSelector({
   onStartModel,
 }: BlindTestModelSelectorProps) {
   const t = useTranslations("blindTest");
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   if (models.length === 0) return null;
 
   const canStartSelected = selectedRunDir !== null && !isStarting;
+  const selectedIndex = models.findIndex(
+    (model) => model.run_dir === selectedRunDir,
+  );
+
+  function handleOptionKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex: number;
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        nextIndex = (index + 1) % models.length;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        nextIndex = (index - 1 + models.length) % models.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = models.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const nextModel = models[nextIndex];
+    if (!nextModel) return;
+    onSelectModel(nextModel.run_dir);
+    optionRefs.current[nextIndex]?.focus();
+  }
 
   return (
     <Collapsible
@@ -76,14 +111,20 @@ export function BlindTestModelSelector({
               aria-label={t("specificModelListAria")}
               className="flex max-h-64 flex-col gap-1.5 overflow-y-auto pr-0.5"
             >
-              {models.map((model) => {
+              {models.map((model, index) => {
                 const isSelected = model.run_dir === selectedRunDir;
+                const isTabStop =
+                  selectedIndex === -1 ? index === 0 : index === selectedIndex;
                 return (
                   <button
                     key={model.run_dir}
+                    ref={(element) => {
+                      optionRefs.current[index] = element;
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={isSelected}
+                    tabIndex={isTabStop ? 0 : -1}
                     data-testid={`blind-test-model-option-${model.run_dir}`}
                     className={cn(
                       "flex min-h-11 w-full items-center justify-between gap-2 border px-3 py-2 text-left text-xs transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/50 focus-visible:outline-none motion-reduce:transition-none",
@@ -92,6 +133,7 @@ export function BlindTestModelSelector({
                         : "border-border/60 bg-background/40 text-muted-foreground hover:border-border hover:text-foreground",
                     )}
                     onClick={() => onSelectModel(model.run_dir)}
+                    onKeyDown={(event) => handleOptionKeyDown(event, index)}
                   >
                     <span className="min-w-0 flex-1 truncate">
                       {model.name || model.run_dir}

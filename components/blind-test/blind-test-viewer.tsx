@@ -74,6 +74,7 @@ export function BlindTestViewer({
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-xs text-white/80">
       <span
         data-testid="blind-test-viewer-selected-summary"
+        aria-live="polite"
         className="font-mono text-white/85"
       >
         {t("viewerSelectedSummary", { count: selectedSlots.length })}

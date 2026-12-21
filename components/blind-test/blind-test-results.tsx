@@ -174,7 +174,7 @@ function CopyPromptButton({
       type="button"
       variant="outline"
       size="sm"
-      className="min-h-9 shrink-0 gap-1.5 px-2.5 md:min-h-7"
+      className="min-h-11 shrink-0 gap-1.5 px-2.5 md:min-h-7"
       data-testid={testId}
       disabled={!text}
       onClick={() => {
@@ -281,7 +281,7 @@ function ResultCard({
       data-rank={rank}
       data-highlighted={isHighlighted ? "true" : undefined}
       className={cn(
-        "gap-0 overflow-hidden rounded-none border border-border/60 p-0 transition-shadow",
+        "gap-0 overflow-hidden rounded-none border border-border/60 p-0 transition-shadow motion-reduce:transition-none",
         isTop && "border-primary/30",
         isHighlighted && "ring-2 ring-primary ring-offset-2 ring-offset-background",
       )}
@@ -331,7 +331,7 @@ function ResultCard({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-auto min-h-7 max-w-full whitespace-normal px-2.5 py-1 text-left text-xs"
+                  className="h-auto min-h-11 max-w-full whitespace-normal px-2.5 py-1 text-left text-xs md:min-h-7"
                   data-testid="blind-test-related-model-link"
                   onClick={() => onRelatedSelect(match.combo_id)}
                 >
@@ -431,7 +431,7 @@ function ResultCard({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="min-h-9 w-fit px-3 md:min-h-7"
+                  className="min-h-11 w-fit px-3 md:min-h-7"
                   data-testid="blind-test-toggle-extra-samples-btn"
                   aria-expanded={extraSamplesExpanded}
                   onClick={() =>
@@ -674,7 +674,7 @@ export function BlindTestResults({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="min-h-9 px-3"
+                  className="min-h-11 px-3 md:min-h-9"
                   data-testid="blind-test-toggle-remaining-btn"
                   aria-expanded={remainingExpanded}
                   onClick={() =>

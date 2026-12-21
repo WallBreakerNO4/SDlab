@@ -720,86 +720,101 @@ test("单张图片连续 3 次失败自动单槽替换并保留其余 3 张与�
 }) => {
   const controls = await installBlindTestMocks(page);
   const failingPath = "/mock-blind-assets/t10-base-candidate-0-1.svg";
+  const retryGate: { release: (() => void) | null } = { release: null };
+  const retryHeld = new Promise<void>((resolve) => {
+    retryGate.release = resolve;
+  });
   controls.assetResponder = async (request) => {
     if (request.pathname === failingPath) {
+      if (request.callIndex === 1) {
+        await retryHeld;
+        return { status: 500 };
+      }
       await new Promise((resolve) => setTimeout(resolve, 120));
       return { status: 500 };
     }
     return { status: 200 };
   };
 
-  await page.goto("/zh/blind-test");
-  await page.getByTestId("blind-test-start-btn").click();
-  await expectGroupHeadingVisible(page, 1);
-  await expectCardImageStatus(page, 0, "loaded");
-  await expectCardImageStatus(page, 2, "loaded");
-  await expectCardImageStatus(page, 3, "loaded");
-  await expect
-    .poll(() =>
-      page.getByTestId("blind-test-card-1").getAttribute("data-image-status"),
-    )
-    .toMatch(/loading|retrying|replacing/);
+  try {
+    await page.goto("/zh/blind-test");
+    await page.getByTestId("blind-test-start-btn").click();
+    await expectGroupHeadingVisible(page, 1);
+    await expectCardImageStatus(page, 0, "loaded");
+    await expectCardImageStatus(page, 2, "loaded");
+    await expectCardImageStatus(page, 3, "loaded");
+    await expect
+      .poll(() =>
+        page.getByTestId("blind-test-card-1").getAttribute("data-image-status"),
+      )
+      .toMatch(/loading|retrying|replacing/);
 
-  const srcBefore0 = await readCardImageSrc(page, 0);
-  const srcBefore2 = await readCardImageSrc(page, 2);
-  const srcBefore3 = await readCardImageSrc(page, 3);
+    const srcBefore0 = await readCardImageSrc(page, 0);
+    const srcBefore2 = await readCardImageSrc(page, 2);
+    const srcBefore3 = await readCardImageSrc(page, 3);
 
-  // 坏图仍在重试/更换期间，其余 3 张已加载卡片可正常勾选
-  await page.getByTestId("blind-test-card-0").click();
-  await page.getByTestId("blind-test-card-2").click();
-  await expect(page.getByTestId("blind-test-selected-count")).toHaveText(
-    "已选 2 张",
-  );
-  await expect(page.getByTestId("blind-test-submit-btn")).toBeDisabled();
+    // 坏图仍在重试期间（由 mock 门控挂起第二次失败请求），其余 3 张已加载卡片可正常勾选
+    await expectCardImageStatus(page, 1, "retrying");
+    await page.getByTestId("blind-test-card-0").click();
+    await page.getByTestId("blind-test-card-2").click();
+    await expect(page.getByTestId("blind-test-selected-count")).toHaveText(
+      "已选 2 张",
+    );
+    await expect(page.getByTestId("blind-test-submit-btn")).toBeDisabled();
 
-  await expect
-    .poll(
-      () => controls.drawCalls.filter((call) => call.replaceSlot !== null).length,
-      { timeout: 5_000 },
-    )
-    .toBe(1);
-  const replaceCall = controls.drawCalls.find(
-    (call) => call.replaceSlot !== null,
-  );
-  expect(replaceCall?.body.group_index).toBe(0);
-  expect(replaceCall?.replaceSlot?.group_index).toBe(0);
-  expect(replaceCall?.replaceSlot?.slot_index).toBe(1);
-  expect(replaceCall?.replaceSlot?.subject_key).toBe("desc:subject-0");
-  expect(replaceCall?.replaceSlot?.keep_style_keys).toEqual([
-    "col:0",
-    "col:2",
-    "col:3",
-  ]);
-  expect(replaceCall?.replaceSlot?.excluded_image_keys).toContain(
-    "beta-painter-v2:1:0:0:t10-base-g0-s1",
-  );
+    retryGate.release?.();
+    await expect
+      .poll(
+        () =>
+          controls.drawCalls.filter((call) => call.replaceSlot !== null).length,
+        { timeout: 5_000 },
+      )
+      .toBe(1);
+    const replaceCall = controls.drawCalls.find(
+      (call) => call.replaceSlot !== null,
+    );
+    expect(replaceCall?.body.group_index).toBe(0);
+    expect(replaceCall?.replaceSlot?.group_index).toBe(0);
+    expect(replaceCall?.replaceSlot?.slot_index).toBe(1);
+    expect(replaceCall?.replaceSlot?.subject_key).toBe("desc:subject-0");
+    expect(replaceCall?.replaceSlot?.keep_style_keys).toEqual([
+      "col:0",
+      "col:2",
+      "col:3",
+    ]);
+    expect(replaceCall?.replaceSlot?.excluded_image_keys).toContain(
+      "beta-painter-v2:1:0:0:t10-base-g0-s1",
+    );
 
-  await expectCardImageStatus(page, 1, "loaded", 5_000);
-  await expectCandidateImagesLoaded(page);
-  const replacementSrc = await readCardImageSrc(page, 1);
-  expect(replacementSrc).toContain(
-    "/mock-blind-assets/t10-replacement-candidate-0-1.svg",
-  );
-  expect(await readCardImageSrc(page, 0)).toBe(srcBefore0);
-  expect(await readCardImageSrc(page, 2)).toBe(srcBefore2);
-  expect(await readCardImageSrc(page, 3)).toBe(srcBefore3);
-  await expect(page.getByTestId("blind-test-card-0")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(page.getByTestId("blind-test-card-2")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(page.getByTestId("blind-test-card-1")).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
-  await expect(page.getByTestId("blind-test-selected-count")).toHaveText(
-    "已选 2 张",
-  );
-  await expect(page.getByTestId("blind-test-submit-btn")).toBeEnabled();
-  await expectNoSourceLeak(page);
+    await expectCardImageStatus(page, 1, "loaded", 5_000);
+    await expectCandidateImagesLoaded(page);
+    const replacementSrc = await readCardImageSrc(page, 1);
+    expect(replacementSrc).toContain(
+      "/mock-blind-assets/t10-replacement-candidate-0-1.svg",
+    );
+    expect(await readCardImageSrc(page, 0)).toBe(srcBefore0);
+    expect(await readCardImageSrc(page, 2)).toBe(srcBefore2);
+    expect(await readCardImageSrc(page, 3)).toBe(srcBefore3);
+    await expect(page.getByTestId("blind-test-card-0")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("blind-test-card-2")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.getByTestId("blind-test-card-1")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await expect(page.getByTestId("blind-test-selected-count")).toHaveText(
+      "已选 2 张",
+    );
+    await expect(page.getByTestId("blind-test-submit-btn")).toBeEnabled();
+    await expectNoSourceLeak(page);
+  } finally {
+    retryGate.release?.();
+  }
 
   await page.getByTestId("blind-test-submit-btn").click();
   await expectGroupHeadingVisible(page, 2);

@@ -149,7 +149,7 @@ export function BlindTestStorageLoginDialog({
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="min-h-9 shrink-0 gap-1.5 px-2.5 md:min-h-7"
+                    className="min-h-11 shrink-0 gap-1.5 px-2.5 md:min-h-7"
                     data-testid="blind-test-storage-dialog-copy-current-btn"
                     onClick={() => void handleCopy("current", currentArtistText)}
                   >
@@ -197,7 +197,7 @@ export function BlindTestStorageLoginDialog({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="min-h-9 shrink-0 gap-1.5 px-2.5 md:min-h-7"
+                  className="min-h-11 shrink-0 gap-1.5 px-2.5 md:min-h-7"
                   data-testid="blind-test-storage-dialog-copy-all-btn"
                   onClick={() => void handleCopy("all", allArtistsText)}
                 >

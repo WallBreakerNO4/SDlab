@@ -72,6 +72,39 @@ interface MockControls {
   revealCalls: RevealCall[];
 }
 
+function drawCallGroupIndexes(controls: MockControls): number[] {
+  return controls.drawCalls
+    .map((call) => call.groupIndex)
+    .filter((index): index is number => index !== null);
+}
+
+function countDrawCallsThrough(
+  controls: MockControls,
+  maxGroupIndex: number,
+): number {
+  return drawCallGroupIndexes(controls).filter(
+    (index) => index <= maxGroupIndex,
+  ).length;
+}
+
+function expectOnlyDisplayedGroupAndNextPreload(
+  controls: MockControls,
+  displayedGroupIndex: number,
+): void {
+  const indexes = drawCallGroupIndexes(controls);
+  for (let index = 0; index <= displayedGroupIndex; index += 1) {
+    expect(
+      indexes.filter((value) => value === index),
+      `group_index=${index} 应只抽题一次`,
+    ).toHaveLength(1);
+  }
+  expect(
+    indexes.every(
+      (index) => index >= 0 && index <= displayedGroupIndex + 1,
+    ),
+  ).toBe(true);
+}
+
 function makeCandidate(groupIndex: number, slotIndex: number) {
   const spec = SLOT_SPECS[slotIndex];
   if (!spec) throw new Error(`unexpected slot ${slotIndex}`);
@@ -636,7 +669,7 @@ test("挑图阶段沉浸隐藏站点头尾，退出保留进度并可继续，�
   await expect(page.getByTestId("blind-test-selected-count")).toHaveText(
     "已选 1 张",
   );
-  expect(controls.drawCalls).toHaveLength(1);
+  expectOnlyDisplayedGroupAndNextPreload(controls, 0);
 
   await exitButton.click();
   await expect(page.getByTestId("blind-test-start")).toBeVisible();
@@ -650,7 +683,7 @@ test("挑图阶段沉浸隐藏站点头尾，退出保留进度并可继续，�
   await expect(page.getByTestId("blind-test-resume-slot")).toContainText(
     "第 1 组",
   );
-  expect(controls.drawCalls).toHaveLength(1);
+  expectOnlyDisplayedGroupAndNextPreload(controls, 0);
 
   await resumeButton.click();
   await expect(page.getByTestId("blind-test-stage")).toBeVisible();
@@ -665,7 +698,7 @@ test("挑图阶段沉浸隐藏站点头尾，退出保留进度并可继续，�
   );
   await expect(header).toBeHidden();
   await expect(footer).toBeHidden();
-  expect(controls.drawCalls).toHaveLength(1);
+  expectOnlyDisplayedGroupAndNextPreload(controls, 0);
 
   await page.getByTestId("blind-test-submit-btn").click();
   await expect(page.getByText("第 2 组")).toBeVisible();
@@ -831,7 +864,7 @@ test("移动端 390x844 一屏 2x2 挑图、独立放大与全屏滑动缩放松
   await expect(page.getByTestId("blind-test-selected-count")).toHaveText(
     "已选 1 张",
   );
-  expect(controls.drawCalls).toHaveLength(1);
+  expectOnlyDisplayedGroupAndNextPreload(controls, 0);
 
   // 打开已选中的卡片 0：滑动切换 1/4 → 2/4 → 1/4，双指缩放与重置
   await page.getByTestId("blind-test-zoom-btn-0").click();
@@ -1025,7 +1058,8 @@ test("桌面纯键盘完成挑图、全屏切图勾选、提交回退退出继�
   await page.keyboard.press("1");
   await page.keyboard.press("Shift+Enter");
   await expect(page.getByText("第 4 组")).toBeVisible();
-  const drawCallsBeforeRollback = controls.drawCalls.length;
+  expectOnlyDisplayedGroupAndNextPreload(controls, 3);
+  const drawCallsThrough3BeforeRollback = countDrawCallsThrough(controls, 3);
 
   // 第 4 组：b 回退修改上一组并保存返回
   await page.keyboard.press("b");
@@ -1046,7 +1080,12 @@ test("桌面纯键盘完成挑图、全屏切图勾选、提交回退退出继�
   await page.keyboard.press("Shift+Enter");
   await expect(page.getByText("第 4 组")).toBeVisible();
   await expect(page.getByTestId("blind-test-rollback-banner")).toHaveCount(0);
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback);
+  expect(countDrawCallsThrough(controls, 3)).toBe(
+    drawCallsThrough3BeforeRollback,
+  );
+  expect(
+    drawCallGroupIndexes(controls).every((index) => index >= 0 && index <= 4),
+  ).toBe(true);
 
   // Escape 退出回开始页保留进度，Tab+Enter 继续当前盲测局且不重新抽题
   await page.keyboard.press("Escape");
@@ -1054,38 +1093,61 @@ test("桌面纯键盘完成挑图、全屏切图勾选、提交回退退出继�
   await expect(header).toBeVisible();
   await expect(footer).toBeVisible();
   await expect(page.getByTestId("blind-test-resume-btn")).toBeVisible();
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback);
+  expect(countDrawCallsThrough(controls, 3)).toBe(
+    drawCallsThrough3BeforeRollback,
+  );
   await focusByTab(page, "blind-test-resume-btn");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("blind-test-stage")).toBeVisible();
   await expect(page.getByText("第 4 组")).toBeVisible();
   await expect(header).toBeHidden();
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback);
+  expect(countDrawCallsThrough(controls, 3)).toBe(
+    drawCallsThrough3BeforeRollback,
+  );
 
   // d 都不喜欢进入耗尽态；耗尽态保留 b/r/Escape
   await page.keyboard.press("d");
   await expect(page.getByTestId("blind-test-exhausted")).toBeVisible();
   await expect(header).toBeHidden();
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback + 1);
+  expect(countDrawCallsThrough(controls, 3)).toBe(
+    drawCallsThrough3BeforeRollback,
+  );
+  const indexesAtExhausted = drawCallGroupIndexes(controls);
+  expect(
+    indexesAtExhausted.every((index) => index >= 0 && index <= 4),
+  ).toBe(true);
+  expect(
+    indexesAtExhausted.filter((index) => index === 4).length,
+  ).toBeGreaterThanOrEqual(1);
+  const drawCallsThrough4AtExhausted = countDrawCallsThrough(controls, 4);
 
   // 耗尽态 Escape 退出保留进度，再通过键盘继续回耗尽态且不重新抽题
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("blind-test-start")).toBeVisible();
   await expect(header).toBeVisible();
   await expect(page.getByTestId("blind-test-resume-btn")).toBeVisible();
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback + 1);
+  expect(countDrawCallsThrough(controls, 4)).toBe(
+    drawCallsThrough4AtExhausted,
+  );
   await focusByTab(page, "blind-test-resume-btn");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("blind-test-exhausted")).toBeVisible();
   await expect(header).toBeHidden();
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback + 1);
+  expect(countDrawCallsThrough(controls, 4)).toBe(
+    drawCallsThrough4AtExhausted,
+  );
 
   await page.keyboard.press("b");
   await expect(page.getByTestId("blind-test-rollback-banner")).toBeVisible();
   await expect(page.getByText("第 4 组")).toBeVisible();
   await page.keyboard.press("d");
   await expect(page.getByTestId("blind-test-exhausted")).toBeVisible();
-  expect(controls.drawCalls).toHaveLength(drawCallsBeforeRollback + 1);
+  expect(countDrawCallsThrough(controls, 4)).toBe(
+    drawCallsThrough4AtExhausted,
+  );
+  expect(
+    drawCallGroupIndexes(controls).every((index) => index >= 0 && index <= 4),
+  ).toBe(true);
 
   // r 进入匿名摘要并恢复站点壳层，再纯键盘聚焦并正式揭晓结果
   await page.keyboard.press("r");

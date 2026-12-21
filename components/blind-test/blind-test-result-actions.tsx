@@ -32,7 +32,7 @@ export interface BlindTestResultActionsProps {
 }
 
 const actionButtonClassName =
-  "min-h-10 gap-1.5 px-2.5 text-xs md:min-h-8";
+  "min-h-11 gap-1.5 px-2.5 text-xs md:min-h-8";
 
 export function BlindTestResultActions({
   combo,
@@ -124,7 +124,7 @@ export function BlindTestResultActions({
         >
           {isComparing ? (
             <Loader2
-              className="size-3.5 animate-spin"
+              className="size-3.5 animate-spin motion-reduce:animate-none"
               aria-hidden="true"
             />
           ) : (

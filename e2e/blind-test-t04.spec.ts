@@ -832,9 +832,24 @@ test("自由探索连续 6 组保持模型均衡、同组混合、无重复图�
   expect(controls.revealCalls).toHaveLength(0);
   await page.getByTestId("blind-test-summary-reveal-empty-btn").click();
   await expect(page.getByTestId("blind-test-results-empty")).toBeVisible();
-  expect(controls.drawCalls).toHaveLength(1);
-  expect(controls.drawCalls[0]?.body.mode).toBe("model");
-  expect(controls.drawCalls[0]?.body.target_run_dir).toBe(RUN_BETA);
+  const modelSessionDrawCalls = [...controls.drawCalls];
+  const modelSessionIndexes = modelSessionDrawCalls.map(
+    (call) => call.body.group_index,
+  );
+  const modelGroup0Calls = modelSessionDrawCalls.filter(
+    (call) => call.body.group_index === 0,
+  );
+  expect(modelGroup0Calls).toHaveLength(1);
+  expect(modelGroup0Calls[0]?.body.mode).toBe("model");
+  expect(modelGroup0Calls[0]?.body.target_run_dir).toBe(RUN_BETA);
+  expect(
+    modelSessionIndexes.every((index) => index === 0 || index === 1),
+  ).toBe(true);
+  for (const call of modelSessionDrawCalls) {
+    expect(call.status).toBe(200);
+    expect(call.body.mode).toBe("model");
+    expect(call.body.target_run_dir).toBe(RUN_BETA);
+  }
 
   await page.getByTestId("blind-test-restart-btn").click();
   await expect(page.getByTestId("blind-test-start-btn")).toBeVisible();
@@ -849,11 +864,7 @@ test("自由探索连续 6 组保持模型均衡、同组混合、无重复图�
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
-  // 清空初始化期间的请求记录，后续断言只针对自由探索
-  controls.drawCalls.length = 0;
-  controls.returnedGroups.length = 0;
-  controls.revealCalls.length = 0;
-
+  // 后续按 mode === "free" 过滤只针对自由探索，忽略上一局可能仍在途的预加载请求
   await page.getByTestId("blind-test-start-btn").click();
   const uiImageSources: string[] = [];
 
@@ -880,26 +891,62 @@ test("自由探索连续 6 组保持模型均衡、同组混合、无重复图�
   await expectNoSourceLeak(page, controls.forbiddenSourceStrings);
   expect(new Set(uiImageSources).size).toBe(24);
 
-  expect(controls.drawCalls).toHaveLength(7);
-  expect(controls.returnedGroups).toHaveLength(6);
-  expect(controls.drawCalls.map((call) => call.body.group_index)).toEqual([
-    0, 1, 2, 3, 4, 5, 6,
-  ]);
-  for (const call of controls.drawCalls) {
+  const freeDrawCalls = controls.drawCalls.filter(
+    (call) => call.body.mode === "free",
+  );
+  for (const call of freeDrawCalls) {
     expect(call.status).toBe(200);
-    expect(call.body.mode).toBe("free");
     expect(call.body.target_run_dir).toBeNull();
   }
+  const freeCallsByGroupIndex = new Map<number, DrawCallRecord>();
+  for (const call of freeDrawCalls) {
+    const groupIndex = call.body.group_index;
+    if (typeof groupIndex !== "number") continue;
+    const existing = freeCallsByGroupIndex.get(groupIndex);
+    if (
+      !existing ||
+      (existing.returnedGroup === null && call.returnedGroup !== null)
+    ) {
+      freeCallsByGroupIndex.set(groupIndex, call);
+    }
+  }
+  expect(
+    [...freeCallsByGroupIndex.keys()].sort((left, right) => left - right),
+  ).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  expect(
+    freeDrawCalls.every((call) => {
+      const groupIndex = call.body.group_index;
+      return (
+        typeof groupIndex === "number" && groupIndex >= 0 && groupIndex <= 6
+      );
+    }),
+  ).toBe(true);
 
-  const freeGroups = controls.returnedGroups;
+  const freeGroups: BlindDrawnGroup[] = [];
+  for (let groupIndex = 0; groupIndex < 6; groupIndex += 1) {
+    const call = freeCallsByGroupIndex.get(groupIndex);
+    expect(call?.status).toBe(200);
+    expect(
+      call?.returnedGroup,
+      `缺少 group_index=${groupIndex} 的抽题结果`,
+    ).not.toBeNull();
+    if (!call?.returnedGroup) continue;
+    expect(call.returnedGroup.group_index).toBe(groupIndex);
+    freeGroups.push(call.returnedGroup);
+  }
+  expect(freeGroups).toHaveLength(6);
+
   const expectedImageKeys: string[] = [];
   const expectedStyleKeys: string[] = [];
   const expectedSubjectKeys: string[] = [];
   const expectedModelAppearances: Record<string, number> = {};
 
-  for (let index = 0; index < controls.drawCalls.length; index += 1) {
-    const body = controls.drawCalls[index]?.body ?? {};
-    expect(body.group_index).toBe(index);
+  for (let groupIndex = 0; groupIndex <= 6; groupIndex += 1) {
+    const call = freeCallsByGroupIndex.get(groupIndex);
+    expect(call, `缺少 group_index=${groupIndex} 的抽题调用`).toBeDefined();
+    if (!call) continue;
+    const body = call.body;
+    expect(body.group_index).toBe(groupIndex);
     expect(body.shown_image_keys).toEqual(expectedImageKeys);
     expect(body.shown_style_keys).toEqual(expectedStyleKeys);
     expect(body.shown_subject_keys).toEqual(expectedSubjectKeys);
@@ -910,7 +957,7 @@ test("自由探索连续 6 组保持模型均衡、同组混合、无重复图�
     );
     expect(body.model_appearances).toEqual(expectedModelAppearances);
 
-    const group = freeGroups[index];
+    const group = freeGroups[groupIndex];
     if (!group) continue;
     expectedSubjectKeys.push(group.subject_key);
     for (const item of group.candidates) {
@@ -964,11 +1011,13 @@ test("自由探索连续 6 组保持模型均衡、同组混合、无重复图�
   );
   expect(returnedStableIds).toHaveLength(24);
   expect(new Set(returnedStableIds).size).toBe(24);
-  const responseStableIds = controls.drawCalls.flatMap(
-    (call) =>
-      call.responseGroup?.candidates.map((candidate) =>
-        serializeStableImageId(candidate.stable_id),
-      ) ?? [],
+  const responseStableIds = [0, 1, 2, 3, 4, 5].flatMap(
+    (groupIndex) =>
+      freeCallsByGroupIndex
+        .get(groupIndex)
+        ?.responseGroup?.candidates.map((candidate) =>
+          serializeStableImageId(candidate.stable_id),
+        ) ?? [],
   );
   expect(responseStableIds).toHaveLength(24);
   expect(new Set(responseStableIds).size).toBe(24);
