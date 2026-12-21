@@ -35,12 +35,14 @@ import {
   type BlindSessionState,
   type BlindSubjectLabel,
   type BlindSummaryReason,
+  type BlindTestMode,
   type BlindViewerVisibility,
   type BlindYPromptParts,
 } from "@/lib/blind-test/types";
 
 import { cn } from "@/lib/utils";
 
+import { BlindTestModelSelector } from "./blind-test-model-selector";
 import { BlindTestResults } from "./blind-test-results";
 import { BlindTestStage } from "./blind-test-stage";
 import { BlindTestStart } from "./blind-test-start";
@@ -213,6 +215,10 @@ export function BlindTestClient() {
   const [catalogReloadKey, setCatalogReloadKey] = useState(0);
   const [isDrawing, setIsDrawing] = useState(false);
   const [isRevealing, setIsRevealing] = useState(false);
+  const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
+  const [selectedModelRunDir, setSelectedModelRunDir] = useState<string | null>(
+    null,
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -283,12 +289,18 @@ export function BlindTestClient() {
     setCatalogReloadKey((key) => key + 1);
   }
 
-  async function handleStart() {
+  async function startSession(
+    mode: BlindTestMode,
+    targetRunDir: string | null,
+  ) {
     if (isDrawing || isRevealing) return;
     setIsDrawing(true);
     setErrorMessage(null);
 
-    const freshFlow = createInitialPickingFlow("free");
+    const freshFlow = createInitialPickingFlow(
+      mode,
+      mode === "model" ? targetRunDir : null,
+    );
     setFlow(freshFlow);
     setResults([]);
     setCompletedGroups(0);
@@ -308,6 +320,14 @@ export function BlindTestClient() {
     );
     setPhase("picking");
     setIsDrawing(false);
+  }
+
+  function handleStartFree() {
+    void startSession("free", null);
+  }
+
+  function handleStartModel(targetRunDir: string) {
+    void startSession("model", targetRunDir);
   }
 
   function handleToggleSlot(slotIndex: number) {
@@ -478,6 +498,8 @@ export function BlindTestClient() {
     setErrorMessage(null);
     setIsDrawing(false);
     setIsRevealing(false);
+    setIsModelPickerOpen(false);
+    setSelectedModelRunDir(null);
   }
 
   function handleExitPicking() {
@@ -506,6 +528,12 @@ export function BlindTestClient() {
         current: (flow.current_group?.group_index ?? 0) + 1,
         count: flow.selected_slots.length,
       });
+  const catalogModels = catalog?.models ?? [];
+  const effectiveSelectedRunDir =
+    selectedModelRunDir !== null &&
+    catalogModels.some((model) => model.run_dir === selectedModelRunDir)
+      ? selectedModelRunDir
+      : null;
 
   return (
     <main
@@ -530,7 +558,7 @@ export function BlindTestClient() {
             canStart={canStart}
             isStarting={isDrawing}
             errorMessage={errorMessage}
-            onStart={handleStart}
+            onStart={handleStartFree}
             onRetryCatalog={handleRetryCatalog}
             resumeSlot={
               hasResumableProgress ? (
@@ -558,6 +586,19 @@ export function BlindTestClient() {
                     </Button>
                   </div>
                 </div>
+              ) : undefined
+            }
+            optionsSlot={
+              catalogStatus === "ready" && catalogModels.length > 0 ? (
+                <BlindTestModelSelector
+                  models={catalogModels}
+                  selectedRunDir={effectiveSelectedRunDir}
+                  open={isModelPickerOpen}
+                  isStarting={isDrawing}
+                  onOpenChange={setIsModelPickerOpen}
+                  onSelectModel={setSelectedModelRunDir}
+                  onStartModel={handleStartModel}
+                />
               ) : undefined
             }
           />

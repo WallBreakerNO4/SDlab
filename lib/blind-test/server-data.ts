@@ -12,13 +12,16 @@ import { isStyleKey } from "@/lib/style-favorites";
 import { createSupabaseAuthClient } from "@/lib/supabase-auth";
 import { resolveViewerShowNsfwPreference } from "@/lib/viewer-nsfw-cookie";
 
-import { drawNextBlindGroup, hasDrawableBlindGroup } from "./sampler";
+import {
+  drawNextBlindGroup,
+  hasDrawableBlindGroup,
+  listDrawableCatalogModels,
+} from "./sampler";
 import {
   isBlindCandidateCard,
   makeComboId,
   serializeStableImageId,
   type BlindCandidateCard,
-  type BlindCatalogModel,
   type BlindCatalogResponse,
   type BlindDrawRequest,
   type BlindDrawResponse,
@@ -43,6 +46,13 @@ import {
 const QUERY_PAGE_SIZE = 1000;
 const IN_QUERY_CHUNK_SIZE = 50;
 const GRANT_TTL_SECONDS = 60 * 60 * 24;
+
+export class BlindTestInvalidTargetModelError extends Error {
+  constructor(message = "Invalid or unavailable target model") {
+    super(message);
+    this.name = "BlindTestInvalidTargetModelError";
+  }
+}
 
 const GRID_SELECT_COLUMNS = [
   "run_dir",
@@ -617,30 +627,7 @@ export async function getBlindCatalog(
     null,
   );
 
-  const runsWithCandidates = new Set(
-    data.pool.map((candidate) => candidate.run_dir),
-  );
-  const models: BlindCatalogModel[] = [];
-  for (const runInfo of data.runs.values()) {
-    if (!runsWithCandidates.has(runInfo.runDir)) continue;
-    models.push({
-      run_dir: runInfo.runDir,
-      name: runInfo.name,
-      published_at: runInfo.publishedAt,
-    });
-  }
-  models.sort((a, b) => {
-    if (a.published_at && b.published_at) {
-      if (a.published_at !== b.published_at) {
-        return a.published_at < b.published_at ? 1 : -1;
-      }
-    } else if (a.published_at) {
-      return -1;
-    } else if (b.published_at) {
-      return 1;
-    }
-    return a.run_dir.localeCompare(b.run_dir);
-  });
+  const models = listDrawableCatalogModels(data.pool, data.runs);
 
   return {
     viewer_variant: viewer.viewerVariant,
@@ -656,6 +643,20 @@ export async function drawBlindTestGroup(
   request: Request,
   body: BlindDrawRequest,
 ): Promise<BlindDrawResponse> {
+  const mode = body.mode ?? "free";
+  let targetRunDir: string | null = null;
+  if (mode === "model") {
+    const rawTarget = body.target_run_dir;
+    if (
+      typeof rawTarget !== "string" ||
+      rawTarget.length === 0 ||
+      !isValidRunDir(rawTarget)
+    ) {
+      throw new BlindTestInvalidTargetModelError();
+    }
+    targetRunDir = rawTarget;
+  }
+
   const supabase = await createSupabaseAuthClient();
   const viewer = await resolveViewerContext(
     supabase,
@@ -665,12 +666,15 @@ export async function drawBlindTestGroup(
   const data = await loadBlindSourceData(
     supabase,
     viewer.viewerVariant,
-    null,
+    mode === "model" && targetRunDir ? [targetRunDir] : null,
   );
+  if (mode === "model" && targetRunDir && !data.runs.has(targetRunDir)) {
+    throw new BlindTestInvalidTargetModelError();
+  }
 
   const selection = drawNextBlindGroup(data.pool, {
-    mode: body.mode ?? "free",
-    targetRunDir: body.target_run_dir ?? null,
+    mode,
+    targetRunDir,
     shownImageKeys: body.shown_image_keys ?? [],
     shownStyleKeys: body.shown_style_keys ?? [],
     shownSubjectKeys: body.shown_subject_keys ?? [],
