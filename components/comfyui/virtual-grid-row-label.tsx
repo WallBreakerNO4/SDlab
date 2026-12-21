@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 
 import type { CachedRow, RunGridYPromptParts } from "./virtual-grid-types";
 import type { VirtualGridViewMode } from "./use-virtual-grid-layout";
+import { normalizePromptPart } from "./virtual-grid-utils";
 
 export type PromptPartKind = "artist" | "common";
 
@@ -430,8 +431,8 @@ export function VirtualGridRowLabel({
   const isSingle = variant === "single";
   const isCompactMatrix = variant === "matrix" && compact;
   const isExpandedSingle = isSingle && expanded;
-  const artist = promptParts?.artist?.trim() || null;
-  const commonPrompt = promptParts?.commonPrompt?.trim() || null;
+  const artist = normalizePromptPart(promptParts?.artist);
+  const commonPrompt = normalizePromptPart(promptParts?.commonPrompt);
   const hasPromptParts = artist !== null || commonPrompt !== null;
 
   const legacyLabel = resolveLegacyRowLabel({

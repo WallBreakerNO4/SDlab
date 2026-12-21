@@ -141,10 +141,19 @@ export function VirtualGridPreviewCell({
 
   const previewNode = showImage ? (
     <div
-      className="w-full min-w-0 max-w-full rounded border border-border/40 overflow-hidden relative"
+      className={cn(
+        "w-full min-w-0 max-w-full rounded border border-border/40 relative",
+        isSingle ? "overflow-clip" : "overflow-hidden",
+      )}
       style={{ height: previewHeight }}
     >
-      <div className="w-full h-full transition-transform duration-500 ease-out group-hover/cell:scale-[1.03]">
+      <div
+        className={cn(
+          "w-full h-full",
+          !isSingle &&
+            "transition-transform duration-500 ease-out group-hover/cell:scale-[1.03]",
+        )}
+      >
         <GridImage
           thumbVariants={thumbVariants}
           blurhash={effectiveBlurhash}

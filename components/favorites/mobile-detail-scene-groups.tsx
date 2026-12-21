@@ -19,71 +19,13 @@ import {
 } from "./comparison-loader";
 import { ComparisonInProgressNote } from "./comparison-in-progress-note";
 import {
-  getComparisonBlurhash,
-  getComparisonPlaceholderBlurhash,
   getSceneColumnDescription,
+  resolvePlaceholderBlurhash,
+  resolveSlideBlurhash,
   wrapSlideIndex,
   type ComparisonBlurhashLookup,
 } from "./comparison-matrix-utils";
 import { buildFavoriteModelJumpHref } from "./mobile-browse-types";
-
-type BlurhashLookupInput = ComparisonBlurhashLookup | ReadonlyMap<string, string>;
-
-function isComparisonBlurhashLookup(
-  value: BlurhashLookupInput,
-): value is ComparisonBlurhashLookup {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "byImage" in value &&
-    "firstByPlacement" in value &&
-    "firstByX" in value
-  );
-}
-
-function resolveSlideBlurhash(
-  lookup: BlurhashLookupInput,
-  runDir: string,
-  yIndex: number,
-  xIndex: number,
-  batchIndex: number,
-  rowBlurhash: string | null,
-): string | null {
-  if (isComparisonBlurhashLookup(lookup)) {
-    return getComparisonBlurhash(
-      lookup,
-      runDir,
-      yIndex,
-      xIndex,
-      batchIndex,
-      rowBlurhash,
-    );
-  }
-  return (
-    rowBlurhash ??
-    lookup.get(`${runDir}|${yIndex}|${xIndex}|${batchIndex}`) ??
-    lookup.get(`${runDir}:${yIndex}:${xIndex}:${batchIndex}`) ??
-    null
-  );
-}
-
-function resolvePlaceholderBlurhash(
-  lookup: BlurhashLookupInput,
-  runDir: string,
-  yIndex: number,
-  xIndex: number,
-): string | null {
-  if (isComparisonBlurhashLookup(lookup)) {
-    return getComparisonPlaceholderBlurhash(lookup, runDir, yIndex, xIndex);
-  }
-  return (
-    lookup.get(`${runDir}|${yIndex}|${xIndex}`) ??
-    lookup.get(`${runDir}:${yIndex}:${xIndex}`) ??
-    lookup.get(`${runDir}|${yIndex}`) ??
-    lookup.get(`${runDir}:${yIndex}`) ??
-    null
-  );
-}
 
 export function MobileDetailSceneGroups({
   locale,
@@ -110,7 +52,7 @@ export function MobileDetailSceneGroups({
   slice: StyleComparisonSliceResponse | null;
   sliceError: boolean;
   rows: ReadonlyMap<string, ComparisonRowState>;
-  blurhashLookup: BlurhashLookupInput;
+  blurhashLookup: ComparisonBlurhashLookup;
   indexes: Readonly<Record<string, number>>;
   onShiftCellSlide: (cellKey: string, slideCount: number, delta: number) => void;
   onOpenViewer: (

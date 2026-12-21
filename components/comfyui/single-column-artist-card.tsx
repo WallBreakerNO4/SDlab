@@ -9,6 +9,7 @@ import { useTranslations } from "next-intl";
 import { useId } from "react";
 
 import { VirtualGridPreviewCell } from "./virtual-grid-preview-cell";
+import { normalizePromptPart } from "./virtual-grid-utils";
 import {
   FavoriteStarButton,
   VirtualGridRowLabel,
@@ -105,8 +106,8 @@ export function SingleColumnArtistCard({
   const t = useTranslations("virtualGrid");
   const promptRegionId = useId();
 
-  const artist = promptParts?.artist?.trim() || null;
-  const commonPrompt = promptParts?.commonPrompt?.trim() || null;
+  const artist = normalizePromptPart(promptParts?.artist);
+  const commonPrompt = normalizePromptPart(promptParts?.commonPrompt);
   const hasPromptParts = artist !== null || commonPrompt !== null;
   const legacyLabel = resolveLegacyRowLabel({
     cachedRow,

@@ -2245,6 +2245,135 @@ test.describe("task 27: 信息抽屉内容与 Mixer 拆分", () => {
       "legacy run prompt",
     );
   });
+
+  test("虚拟列表未挂载的远端 Mixer 行在信息抽屉中保持分区与独立复制", async ({
+    page,
+    context,
+  }) => {
+    test.slow();
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+    const rowCount = 44;
+    const remoteRowIndex = 39;
+    const rowZeroArtist = "@row-zero-artist, cinematic";
+    const rowZeroCommon = "row zero common, detailed";
+    const remoteArtist = "1.2::@remote-artist-39, @remote-lead";
+    const remoteCommon = "remote-common-39 · soft lighting,";
+    const yPromptParts: Array<{
+      yIndex: number;
+      artist: string | null;
+      commonPrompt: string | null;
+    }> = Array.from({ length: rowCount }, (_, yIndex) => ({
+      yIndex,
+      artist: `row-${yIndex}-artist, @row_${yIndex}`,
+      commonPrompt: `row-${yIndex}-common, quality`,
+    }));
+    yPromptParts[0] = {
+      yIndex: 0,
+      artist: rowZeroArtist,
+      commonPrompt: rowZeroCommon,
+    };
+    yPromptParts[remoteRowIndex] = {
+      yIndex: remoteRowIndex,
+      artist: remoteArtist,
+      commonPrompt: remoteCommon,
+    };
+    yPromptParts[40] = {
+      yIndex: 40,
+      artist: "artist-only-40, @lead",
+      commonPrompt: null,
+    };
+    yPromptParts[41] = {
+      yIndex: 41,
+      artist: null,
+      commonPrompt: "common-only-41, cinematic",
+    };
+
+    await installModelViewMock(page, {
+      xColumns: SINGLE_SCENE,
+      rowCount,
+      yPromptParts,
+      buildImageBody: buildSceneSvg,
+    });
+    await installRowOverride(page, (yIndex) =>
+      buildTask27RowPayload({
+        yIndex,
+        xCount: 1,
+        positivePromptFor: () => `remote mixer prompt ${yIndex}`,
+        promptHashFor: () => `remote-mixer-hash-${yIndex}`,
+        seedFor: () => String(71_000 + yIndex),
+        yValueFor: (index) => `第 ${index} 行`,
+      }),
+    );
+
+    await gotoModelDetail(page);
+    await expect(cellOpenButton(page, 0)).toBeVisible({ timeout: 10_000 });
+    await cellOpenButton(page, 0).click();
+    const dialog = cellDialog(page);
+    await expect(dialog).toBeVisible();
+    await ensureViewerInfoOpen(page);
+
+    await expect(page.getByTestId("viewer-info-artist-prompt")).toHaveText(
+      rowZeroArtist,
+    );
+    await expect(page.getByTestId("viewer-info-common-prompt")).toHaveText(
+      rowZeroCommon,
+    );
+
+    await page.getByTestId("viewer-axis-artist").click();
+    const remoteRowLocator = page.locator(
+      `[data-testid="run-grid-row"][data-row-index="${remoteRowIndex}"]`,
+    );
+    await expect(remoteRowLocator).toHaveCount(0);
+    for (let targetRow = 1; targetRow <= remoteRowIndex; targetRow += 1) {
+      await page.getByTestId("viewer-next-btn").click();
+      await expect(page.getByTestId("viewer-current-artist")).toContainText(
+        `#${targetRow + 1}/${rowCount}`,
+      );
+    }
+    await expect(remoteRowLocator).toHaveCount(0);
+    await expect(page.getByTestId("viewer-current-scene")).toContainText("1/1");
+    await expect(page.getByTestId("viewer-info-artist")).toContainText(
+      `#${remoteRowIndex + 1}/${rowCount}`,
+    );
+    await expect(page.getByTestId("viewer-info-artist-prompt")).toHaveText(
+      remoteArtist,
+    );
+    await expect(page.getByTestId("viewer-info-common-prompt")).toHaveText(
+      remoteCommon,
+    );
+    await page.getByTestId("viewer-info-copy-artist").click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(remoteArtist);
+    await page.getByTestId("viewer-info-copy-common").click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(remoteCommon);
+
+    await page.getByTestId("viewer-next-btn").click();
+    await expect(page.getByTestId("viewer-info-artist")).toContainText(
+      `#41/${rowCount}`,
+    );
+    await expect(
+      page.locator('[data-testid="run-grid-row"][data-row-index="40"]'),
+    ).toHaveCount(0);
+    await expect(page.getByTestId("viewer-info-artist-prompt")).toHaveText(
+      "artist-only-40, @lead",
+    );
+    await expect(page.getByTestId("viewer-info-common-prompt")).toHaveCount(0);
+    await expect(page.getByTestId("viewer-info-copy-common")).toHaveCount(0);
+
+    await page.getByTestId("viewer-next-btn").click();
+    await expect(page.getByTestId("viewer-info-artist")).toContainText(
+      `#42/${rowCount}`,
+    );
+    await expect(page.getByTestId("viewer-info-common-prompt")).toHaveText(
+      "common-only-41, cinematic",
+    );
+    await expect(page.getByTestId("viewer-info-artist-prompt")).toHaveCount(0);
+    await expect(page.getByTestId("viewer-info-copy-artist")).toHaveCount(0);
+  });
 });
 
 test.describe("task 27: 桌面 1440×900 矩阵 Mixer Prompt 展示与复制", () => {

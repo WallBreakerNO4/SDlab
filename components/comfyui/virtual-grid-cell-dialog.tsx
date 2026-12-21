@@ -24,8 +24,12 @@ import { privateObjectProxyUrl } from "@/lib/r2-url";
 
 import { copyTextToClipboard } from "./clipboard-utils";
 import { useRenderableVariantSource } from "./use-renderable-variant-source";
-import { formatValue, getPreferredVariantSource } from "./virtual-grid-utils";
-import type { SelectedCellPreview } from "./virtual-grid-types";
+import {
+  formatValue,
+  getPreferredVariantSource,
+  normalizePromptParts,
+} from "./virtual-grid-utils";
+import type { PromptParts, SelectedCellPreview } from "./virtual-grid-types";
 import type { RunViewAccess } from "@/app/models/[runDir]/model-detail-types";
 
 const VIEWER_TOOLBAR_ICON_BUTTON_CLASS =
@@ -36,11 +40,6 @@ const INFO_COPY_BUTTON_CLASS =
 
 type CopyField = "prompt" | "artist" | "common" | "seed";
 
-type PromptParts = {
-  artist: string | null;
-  commonPrompt: string | null;
-};
-
 type DownloadErrorCode = "unauthorized" | "failed";
 
 class DownloadOriginalError extends Error {
@@ -48,180 +47,6 @@ class DownloadOriginalError extends Error {
     super(code);
     this.name = "DownloadOriginalError";
   }
-}
-
-function normalizePromptPart(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-type PromptPartDomInfo = {
-  text: string | null;
-  tokens: string[] | null;
-};
-
-function normalizeExplicitPromptParts(
-  promptParts: PromptParts | null | undefined,
-): PromptParts | null {
-  if (!promptParts) return null;
-  const artist = normalizePromptPart(promptParts.artist);
-  const commonPrompt = normalizePromptPart(promptParts.commonPrompt);
-  if (!artist && !commonPrompt) return null;
-  return { artist, commonPrompt };
-}
-
-function readPromptDomInfo(container: Element): PromptPartDomInfo {
-  if (container.tagName === "SECTION") {
-    // 桌面矩阵形态的 PromptPartSection 直接子元素为 header、内容盒、底部渐变遮罩；
-    // 取第 2 个子元素作为内容盒，避免 last-child 选中遮罩后回退整段文本混入标题与按钮。
-    const contentBox = container.querySelector(":scope > div:nth-child(2)");
-    if (!contentBox) {
-      return { text: null, tokens: null };
-    }
-
-    const paragraph = contentBox.querySelector("p");
-    if (paragraph) {
-      const text = normalizePromptPart(paragraph.textContent);
-      return { text, tokens: text ? [text] : null };
-    }
-
-    const primaryTokenElements = Array.from(
-      contentBox.querySelectorAll(":scope > div > span"),
-    );
-    const tokenElements =
-      primaryTokenElements.length > 0
-        ? primaryTokenElements
-        : Array.from(contentBox.querySelectorAll("span"));
-    const tokens = tokenElements
-      .map((element) => (element.textContent ?? "").trim())
-      .filter((token) => token.length > 0);
-    return {
-      text: normalizePromptPart(tokens.join(", ")),
-      tokens: tokens.length > 0 ? tokens : null,
-    };
-  }
-
-  const paragraph = container.querySelector(":scope > p");
-  if (paragraph) {
-    return { text: normalizePromptPart(paragraph.textContent), tokens: null };
-  }
-
-  return { text: null, tokens: null };
-}
-
-function matchTokenSequence(
-  label: string,
-  tokens: readonly string[],
-  fromIndex: number,
-): number | null {
-  let cursor = fromIndex;
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index];
-    if (!token) continue;
-    const found = label.indexOf(token, cursor);
-    if (found < 0) return null;
-    const gap = label.slice(cursor, found);
-    if (!/^[\s,]*$/.test(gap)) {
-      return null;
-    }
-    cursor = found + token.length;
-  }
-  return cursor;
-}
-
-function matchesDomPromptInfo(value: string, info: PromptPartDomInfo): boolean {
-  if (info.tokens && info.tokens.length > 0) {
-    const end = matchTokenSequence(value, info.tokens, 0);
-    if (end === null) return false;
-    return /^[\s,]*$/.test(value.slice(end));
-  }
-  if (!info.text) return value.trim().length === 0;
-  return value.trim() === info.text;
-}
-
-function findArtistEndIndex(
-  label: string,
-  artistInfo: PromptPartDomInfo,
-): number | null {
-  if (artistInfo.tokens && artistInfo.tokens.length > 0) {
-    return matchTokenSequence(label, artistInfo.tokens, 0);
-  }
-  const artistText = artistInfo.text;
-  if (!artistText) return null;
-  const found = label.indexOf(artistText);
-  if (found < 0) return null;
-  if (label.slice(0, found).trim().length > 0) return null;
-  return found + artistText.length;
-}
-
-// artistLabel 由 [artist, commonPrompt].join(" · ") 拼成，artist/default 自身可能包含 " · "；
-// 先按 DOM 文本或 token 序列定位 artist 段结束点，再切出原始文本，避免直接 indexOf(" · ") 误切。
-function sliceDualPromptPartsFromLabel(
-  artistLabel: string,
-  artistInfo: PromptPartDomInfo,
-  commonInfo: PromptPartDomInfo,
-): PromptParts | null {
-  const artistEnd = findArtistEndIndex(artistLabel, artistInfo);
-  if (artistEnd === null) return null;
-  const separatorIndex = artistLabel.indexOf(" · ", artistEnd);
-  if (separatorIndex < 0) return null;
-  if (!/^[\s,]*$/.test(artistLabel.slice(artistEnd, separatorIndex))) {
-    return null;
-  }
-  const artistSegment = artistLabel.slice(0, separatorIndex);
-  const commonSegment = artistLabel.slice(separatorIndex + " · ".length);
-  if (!matchesDomPromptInfo(commonSegment, commonInfo)) return null;
-  const artist = normalizePromptPart(artistSegment);
-  const commonPrompt = normalizePromptPart(commonSegment);
-  if (!artist && !commonPrompt) return null;
-  return { artist, commonPrompt };
-}
-
-function resolveDomPromptParts(
-  row: Element,
-  artistLabel: string,
-): PromptParts | null {
-  const grid =
-    row.closest('[data-testid="run-grid"]') ??
-    document.querySelector('[data-testid="run-grid"]');
-  const isMixerRun = grid
-    ? Boolean(
-        grid.querySelector(
-          '[data-testid="run-grid-artist-prompt"], [data-testid="run-grid-common-prompt"]',
-        ),
-      )
-    : Boolean(
-        row.querySelector(
-          '[data-testid="run-grid-artist-prompt"], [data-testid="run-grid-common-prompt"]',
-        ),
-      );
-  if (!isMixerRun) return null;
-
-  const artistDom = row.querySelector('[data-testid="run-grid-artist-prompt"]');
-  const commonDom = row.querySelector('[data-testid="run-grid-common-prompt"]');
-  if (!artistDom && !commonDom) return null;
-
-  if (artistDom && commonDom) {
-    const artistInfo = readPromptDomInfo(artistDom);
-    const commonInfo = readPromptDomInfo(commonDom);
-    const sliced = sliceDualPromptPartsFromLabel(
-      artistLabel,
-      artistInfo,
-      commonInfo,
-    );
-    if (sliced) return sliced;
-    if (!artistInfo.text && !commonInfo.text) return null;
-    return { artist: artistInfo.text, commonPrompt: commonInfo.text };
-  }
-
-  if (artistDom) {
-    const artist = normalizePromptPart(artistLabel);
-    return artist ? { artist, commonPrompt: null } : null;
-  }
-
-  const commonPrompt = normalizePromptPart(artistLabel);
-  return commonPrompt ? { artist: null, commonPrompt } : null;
 }
 
 type VirtualGridCellDialogProps = {
@@ -296,9 +121,6 @@ export function VirtualGridCellDialog({
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
   const [loadedDisplayUrl, setLoadedDisplayUrl] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState<boolean>(() => getDefaultInfoOpen());
-  const [domPromptParts, setDomPromptParts] = useState<PromptParts | null>(
-    null,
-  );
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
@@ -378,62 +200,7 @@ export function VirtualGridCellDialog({
     : currentItem?.display?.avif
       ? "AVIF"
       : "-";
-  const cellYIndex = cell?.yIndex ?? null;
-  useEffect(() => {
-    if (!open || cellYIndex === null) {
-      setDomPromptParts(null);
-      return;
-    }
-    if (promptParts !== undefined) {
-      setDomPromptParts(normalizeExplicitPromptParts(promptParts));
-      return;
-    }
-    if (typeof document === "undefined") {
-      setDomPromptParts(null);
-      return;
-    }
-
-    let disposed = false;
-    let observer: MutationObserver | null = null;
-
-    const readCurrentRow = (): boolean => {
-      const row = document.querySelector(
-        `[data-testid="run-grid-row"][data-row-index="${cellYIndex}"]`,
-      );
-      if (!row) return false;
-      const nextParts = resolveDomPromptParts(row, artistLabel);
-      if (!disposed) {
-        setDomPromptParts(nextParts);
-      }
-      if (observer) {
-        observer.disconnect();
-        observer = null;
-      }
-      return true;
-    };
-
-    if (readCurrentRow()) {
-      return () => {
-        disposed = true;
-      };
-    }
-
-    // 当前行尚未挂载（虚拟列表尚未渲染该行）时先清空，再监听行出现后恢复。
-    setDomPromptParts(null);
-    const grid = document.querySelector('[data-testid="run-grid"]');
-    if (grid && typeof MutationObserver !== "undefined") {
-      observer = new MutationObserver(() => {
-        readCurrentRow();
-      });
-      observer.observe(grid, { childList: true, subtree: true });
-    }
-
-    return () => {
-      disposed = true;
-      observer?.disconnect();
-    };
-  }, [artistLabel, cellYIndex, open, promptParts]);
-  const resolvedPromptParts = domPromptParts;
+  const resolvedPromptParts = normalizePromptParts(promptParts);
   const artistPromptValue = resolvedPromptParts?.artist ?? null;
   const commonPromptValue = resolvedPromptParts?.commonPrompt ?? null;
 

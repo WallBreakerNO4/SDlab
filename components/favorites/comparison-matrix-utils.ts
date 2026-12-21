@@ -126,6 +126,33 @@ export function getComparisonPlaceholderBlurhash(
   );
 }
 
+export function resolveSlideBlurhash(
+  lookup: ComparisonBlurhashLookup,
+  runDir: string,
+  yIndex: number,
+  xIndex: number,
+  batchIndex: number,
+  rowBlurhash: string | null,
+): string | null {
+  return getComparisonBlurhash(
+    lookup,
+    runDir,
+    yIndex,
+    xIndex,
+    batchIndex,
+    rowBlurhash,
+  );
+}
+
+export function resolvePlaceholderBlurhash(
+  lookup: ComparisonBlurhashLookup,
+  runDir: string,
+  yIndex: number,
+  xIndex?: number,
+): string | null {
+  return getComparisonPlaceholderBlurhash(lookup, runDir, yIndex, xIndex);
+}
+
 export function getHorizontalModelWindow({
   scrollLeft,
   viewportWidth,
