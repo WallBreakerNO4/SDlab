@@ -325,6 +325,21 @@
     ,"jumpToModelRow": "Jump to row {row} in {model}"
     ,"modelInProgress": "In progress"
     ,"comparisonInProgressNote": "Models under evaluation don't take part in comparisons yet; they join automatically once complete."
+    ,"mobileBrowseModeLabel": "Browse mode"
+    ,"mobileSingleModelMode": "Single model"
+    ,"mobileStatsSummary": "{favoritesCount} favorites · {modelsCount} completed evaluations"
+    ,"mobileSelectModel": "Switch model"
+    ,"mobileActiveModelLabel": "Current evaluation"
+    ,"mobileNoCompletedModels": "No completed evaluations available yet. They will appear once finished."
+    ,"mobileViewSceneDetails": "View all scenes"
+    ,"mobileOpenImage": "Open fullscreen image: {label}"
+    ,"previousSlide": "Previous image"
+    ,"nextSlide": "Next image"
+    ,"lineNumberBadge": "Row {line}"
+    ,"sceneGroupProgress": "Scene {current} / {total}"
+    ,"sceneJumpNavLabel": "Scene sections"
+    ,"detailNoScenes": "No scene images available."
+    ,"viewerOpenModelRow": "Go to model row {line}"
   }
   ,"imageViewer": {
     "close": "Close",
