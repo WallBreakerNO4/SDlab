@@ -22,6 +22,7 @@
 | `favorites/page.tsx` | 画师串收藏页（Server Component）：验证 locale → `buildSeoMetadata()` + `robots: { index: false }` → 渲染 `components/favorites/favorites-page.tsx`；未登录由客户端渲染登录引导 |
 | `favorites/[styleKey]/page.tsx` | 单收藏模型对比页（Server Component）：验证 locale、解码 `styleKey` → `buildSeoMetadata()` + `robots: { index: false }` → 渲染 `FavoriteComparisonDetail` |
 | `guides/[modelKey]/page.tsx` | 模型使用指南页（静态预渲染）：`dynamicParams = false` + `generateStaticParams()` 从 `lib/generated/model-guides.ts` 生成；frontmatter `draft: true` 不进索引；locale 缺失时 `redirect()` 到可用语言，无可用语言 `notFound()` |
+| `blind-test/page.tsx` | 画风盲测页（Server Component）：验证 locale → `buildSeoMetadata()`（`blindTest` namespace）→ 渲染 `BlindTestClient` |
 
 ## For AI Agents
 
@@ -62,6 +63,7 @@
 | `prompts/` | Prompt 法典浏览器（委托 `components/prompt/`，见 `components/prompt/AGENTS.md`） |
 | `favorites/` | 画师串收藏矩阵与单收藏跨模型详情（委托 `components/favorites/`，见 `components/favorites/AGENTS.md`） |
 | `guides/` | 模型使用指南页 `[modelKey]`（构建期索引 + Markdown 渲染） |
+| `blind-test/` | 画风盲测页（委托 `components/blind-test/`，见其 `AGENTS.md`） |
 
 ## Dependencies
 
@@ -71,6 +73,8 @@
 - `components/` - 全站组件（header、footer、auth provider 等）
 - `components/prompt/` - Prompt 法典浏览器 UI（`PromptBrowserPage` + 子组件）
 - `components/favorites/` - 收藏矩阵、对比数据加载与单收藏详情 UI
+- `components/blind-test/` - 画风盲测客户端 UI（开始页、挑图舞台、摘要与结果页）
+- `lib/blind-test/` - 画风盲测领域逻辑与服务端数据层
 - `lib/prompt-model-context.tsx` / `lib/prompt-choice-context.tsx` - 法典页面的两个 Context Provider
 - `i18n/routing.ts` - locale 白名单
 - `i18n/navigation.ts` - 国际化 Link/useRouter

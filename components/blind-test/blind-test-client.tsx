@@ -2548,11 +2548,7 @@ export function BlindTestClient() {
         flow.session.exclude_nsfw_in_session ??
           excludeNsfwInSessionRef.current,
       ),
-      onExcludeKeys: (keys) => {
-        const existingKeys = new Set(excludedBadImageKeysRef.current);
-        for (const key of keys) existingKeys.add(key);
-        excludedBadImageKeysRef.current = [...existingKeys];
-      },
+      onExcludeKeys: addExcludedBadImageKeys,
     }).then((outcome) => {
       if (preloadRef.current === entry) {
         entry.status = "ready";
@@ -2570,6 +2566,7 @@ export function BlindTestClient() {
     flow.exhausted,
     flow.is_editing_previous,
     flow.session,
+    addExcludedBadImageKeys,
   ]);
 
   const canStart =

@@ -32,6 +32,7 @@
 | 收藏模型对比工作区   | `components/favorites/favorites-page.tsx` | 登录门控 + 收藏分页 + 已发布模型显隐（进行中评测为禁用条目）+ 对比矩阵/预览 |
 | 单收藏对比详情       | `components/favorites/favorite-comparison-detail.tsx` | 单一 `style_key` 的跨模型/测试场景详情 |
 | 收藏组件约定         | `components/favorites/AGENTS.md`          | 对比目录、slice、row cache 与私有媒体约定 |
+| 画风盲测 UI          | `components/blind-test/`                  | 开始页、挑图舞台/全屏查看器、匿名摘要、结果页与收藏/登录衔接（见 `components/blind-test/AGENTS.md`） |
 | 悬浮登录按钮            | `auth-floating-button.tsx`               | `"use client"`;未登录时悬浮按钮 → `AuthLoginDialog`;已登录显示头像下拉菜单 |
 | shadcn 示例布局          | `example.tsx`                            | `ExampleWrapper` 布局组件,用于组件展示页面 |
 | 用户偏好 Provider        | `user-preferences-provider.tsx`          | `"use client"`;用户偏好 Context（NSFW 等）,基于 `useAuth()` |

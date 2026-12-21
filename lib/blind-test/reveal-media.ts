@@ -31,7 +31,7 @@ export interface BlindRevealedComboImages {
   extra_sample_images: BlindRevealedSampleImage[];
 }
 
-function cellKeyOf(stable: {
+export function cellKeyOf(stable: {
   run_dir: string;
   y_index: number;
   x_index: number;

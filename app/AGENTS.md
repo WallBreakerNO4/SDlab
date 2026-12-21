@@ -20,6 +20,7 @@
 | 收藏模型对比页       | `app/[locale]/favorites/page.tsx`                | 登录门控 + 收藏行 × 已完结评测列矩阵；进行中评测为禁用条目；noindex |
 | 单收藏对比详情       | `app/[locale]/favorites/[styleKey]/page.tsx`     | 同一 `style_key` 的跨模型详情；委托 `FavoriteComparisonDetail` |
 | 模型指南页           | `app/[locale]/guides/[modelKey]/page.tsx`        | 静态预渲染的 Markdown 指南；draft 草稿不发布；locale 缺失重定向 |
+| 画风盲测页           | `app/[locale]/blind-test/page.tsx`               | locale 校验 + `buildSeoMetadata()` + 渲染 `BlindTestClient`；见 `components/blind-test/AGENTS.md` |
 | Auth 回调页         | `app/auth/callback/route.ts`                     | OAuth 回跳处理                                                |
 | Auth 局部约定       | `app/auth/AGENTS.md`                             | PKCE session 交换特例                                         |
 | API 总约定          | `app/api/AGENTS.md`                              | `runtime` / 错误响应 / 鉴权边界                               |

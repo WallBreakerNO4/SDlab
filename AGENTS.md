@@ -21,15 +21,17 @@
 - 画师提示词收藏（Style Favorites）：登录用户可在详情页收藏 Y 轴画师串、在 `/[locale]/favorites` 查看并跨模型跳转；收藏身份用 `style_key`（`{collection_id}:{item_index}`），跨 run 匹配只比较 style_key，永不比较 prompt 字符串；`y_index` 一律 0-based，仅收藏页拼跳转 URL 时 `#{y_index + 1}`。
 - Style Comparison（模型对比收藏）：`/[locale]/favorites` 以收藏画师串为行、已完结评测为列展示同风格结果，`/[locale]/favorites/[styleKey]` 提供单收藏详情；进行中评测在对比页是禁用条目并带「评测中」标记，矩阵列与 slice 只含已完结评测。目录 API 使用 keyset cursor 且每页最多 40 条，slice 每次最多 40 个 style key / 12 个 run，模型目录缓存 5 分钟。
 - Model Guide（模型使用指南）：与 `model_key` 绑定的 Markdown 使用经验文章，路由 `/[locale]/guides/[modelKey]`；源资产 `data/model-guides/*.md`（含 `.en.md` 变体），构建期经 `loaders/model-guide-data-builder.ts`（`pnpm guides:build`）编译为 `lib/generated/model-guides.ts`；frontmatter `draft: true` 的草稿不进入公开索引、页面、SEO metadata 与 sitemap。
+- Style Blind Test（画风盲测）：路由 `/[locale]/blind-test`，游客与登录用户凭图挑选画风，揭晓前隐藏模型/画师串/prompt 等来源身份信息；结果按四级稳定排名展示并支持收藏、模型对比与评测行跳转；本地进度按身份隔离且只存稳定图片标识，不存私有访问凭证；红线与组件分工见 `lib/blind-test/AGENTS.md`、`components/blind-test/AGENTS.md`。
 
 ## 结构
 
 ```text
 ./
 ├── app/                    # App Router 页面与 API route
-│   ├── [locale]/           # 区域化页面入口（layout + 首页 + info + privacy-policy + models + prompts + favorites + guides）
+│   ├── [locale]/           # 区域化页面入口（layout + 首页 + info + privacy-policy + models + prompts + favorites + guides + blind-test）
 │   ├── api/comfyui/        # runs/access/workflow/style-items
 │   ├── api/viewer/         # 浏览者偏好 + 画师串收藏 + 模型对比目录/切片
+│   ├── api/blind-test/     # 画风盲测 catalog/draw/reveal/resolve
 │   ├── api/private-object/ # 使用 media grant 读取私有 R2 对象
 │   ├── api/public-object/  # 读取公开 R2 对象
 │   ├── api/telemetry/      # web-vitals 上报端点
@@ -39,11 +41,13 @@
 │   ├── comfyui/            # 虚拟网格/图片预览/blurhash/收藏星标与面板
 │   ├── favorites/          # 收藏列表、跨模型对比矩阵与单收藏详情 UI
 │   ├── home/               # 首页模型卡片/封面图/预览弹窗
+│   ├── blind-test/         # 画风盲测 UI（见 components/blind-test/AGENTS.md）
 │   ├── prompt/             # Prompt 法典浏览器 UI（见 components/prompt/AGENTS.md）
 │   └── ui/                 # shadcn/radix primitives
 ├── i18n/                   # next-intl 国际化配置（路由/请求/导航）
 ├── messages/               # 翻译消息 JSON（zh.json / en.json）
 ├── lib/                    # Supabase/R2/路径安全/共享类型
+│   ├── blind-test/         # 画风盲测领域逻辑与服务端数据层（见 lib/blind-test/AGENTS.md）
 │   ├── env/                # 环境变量集中读取
 │   └── generated/          # 构建期生成模块（model-guides 等）
 ├── scripts/                # Python 生图、上传、CLI、辅助转换
@@ -91,6 +95,9 @@
 | 模型指南页            | `app/[locale]/guides/[modelKey]/page.tsx`                                                            | 构建期索引 + Markdown 渲染；draft 草稿不发布；locale 缺失时重定向/404                |
 | 指南数据层            | `lib/model-guides.ts`、`lib/model-guides-sitemap.ts`、`lib/generated/model-guides.ts`                | frontmatter 契约校验、`buildGuideIndex()` / `resolveGuideLocale()` / sitemap 条目    |
 | 指南源资产            | `data/model-guides/`                                                                                 | 只读 Markdown（含 `.en.md` 变体）；修改后需 `pnpm guides:build` 重建产物             |
+| 画风盲测页            | `app/[locale]/blind-test/page.tsx` + `components/blind-test/blind-test-client.tsx`                   | 游客/登录用户凭图选画风；揭晓前隐藏来源身份；本地进度按身份保存与恢复             |
+| 画风盲测 API          | `app/api/blind-test/**/route.ts`                                                                     | `catalog` / `draw` / `reveal` / `resolve`；Node runtime、固定短错误、`no-store`        |
+| 画风盲测数据层与领域逻辑 | `lib/blind-test/`                                                                                  | 抽样、会话/排名、可见性、本地存储/登录衔接与服务端数据层；见 `lib/blind-test/AGENTS.md` |
 | App API 总约定        | `app/api/AGENTS.md`                                                                                  | `app/api/**/route.ts` 共享约束                                                    |
 | ComfyUI API           | `app/api/comfyui/**/route.ts`                                                                        | runs 列表 / access 授权 / workflow 下载                                           |
 | Auth 回调特例         | `app/auth/AGENTS.md`                                                                                 | PKCE callback 直接交换 session                                                    |
@@ -162,6 +169,11 @@
 | `buildPrivateObjectCacheUrl`      | function  | `lib/style-comparison.ts`                        | 私有对象边缘 cache URL 去除 grant、保留 key                        |
 | `buildGuideIndex`                 | function  | `lib/model-guides.ts`                            | 由构建产物构建 `modelKey → locale → guide` 索引                  |
 | `buildGuideSitemapEntries`        | function  | `lib/model-guides-sitemap.ts`                    | 仅为实际存在的指南语言生成 sitemap 条目与 hreflang               |
+| `BlindTestClient`                 | component | `components/blind-test/blind-test-client.tsx`    | 画风盲测页面编排与客户端状态机                                     |
+| `drawNextBlindGroup`              | function  | `lib/blind-test/sampler.ts`                      | 按题材轮换/模型均衡/复选/跨模型约束抽取 4 张候选组                 |
+| `aggregateBlindResults`           | function  | `lib/blind-test/session.ts`                      | 偏好汇总四级稳定排名与同风格跨模型关联                             |
+| `resolveBlindVisibility`          | function  | `lib/blind-test/visibility.ts`                   | 游客 / 登录 SFW / NSFW 可见性与本局收窄解析                        |
+| `getBlindCatalog`                 | function  | `lib/blind-test/server-data.ts`                  | 盲测目录数据层（同模块含抽样/替换/揭晓/解析服务端逻辑）            |
 
 ## 约定（项目特有）
 
@@ -265,9 +277,9 @@ pnpm dlx supabase db push
 ## 分层文档
 
 - `app/AGENTS.md`、`app/api/AGENTS.md`、`app/api/comfyui/AGENTS.md`、`app/api/viewer/AGENTS.md`、`app/auth/AGENTS.md`、`app/[locale]/AGENTS.md`、`app/models/[runDir]/AGENTS.md`：页面/API/Auth/I18N 的分层规则与 PKCE 特例。
-- `components/AGENTS.md`、`components/ui/AGENTS.md`、`components/comfyui/AGENTS.md`、`components/favorites/AGENTS.md`、`components/home/AGENTS.md`、`components/prompt/AGENTS.md`：业务组件、UI primitives、虚拟网格/图片渲染、收藏对比与 Prompt 法典浏览器约定。
+- `components/AGENTS.md`、`components/ui/AGENTS.md`、`components/comfyui/AGENTS.md`、`components/favorites/AGENTS.md`、`components/home/AGENTS.md`、`components/prompt/AGENTS.md`、`components/blind-test/AGENTS.md`：业务组件、UI primitives、虚拟网格/图片渲染、收藏对比、Prompt 法典浏览器与画风盲测 UI 约定。
 - `i18n/AGENTS.md`、`messages/AGENTS.md`：国际化路由配置与翻译消息约定。
-- `lib/AGENTS.md`、`lib/env/AGENTS.md`：Supabase/R2/路径安全/共享类型边界与环境变量读取。
+- `lib/AGENTS.md`、`lib/env/AGENTS.md`、`lib/blind-test/AGENTS.md`：Supabase/R2/路径安全/共享类型边界、环境变量读取与画风盲测领域/数据层红线。
 - `scripts/AGENTS.md`、`scripts/generation/AGENTS.md`、`scripts/r2_upload/AGENTS.md`、`scripts/cli/AGENTS.md`、`scripts/other/AGENTS.md`：Python 内部工具代码域与子系统边界。
 - `tests/AGENTS.md`、`e2e/AGENTS.md`、`supabase/AGENTS.md`、`data/AGENTS.md`、`hooks/AGENTS.md`、`types/AGENTS.md`、`public/AGENTS.md`：测试、迁移、资产、hooks、生成类型、静态资源的局部规则。
 - `docs/AGENTS.md`、`DBbackup/AGENTS.md`：设计决策记录（`docs/adr/`）与 agent 协作文档（`docs/agents/`）的维护约定，领域术语表在根目录 `CONTEXT.md`；本地数据库备份说明（git 忽略）。

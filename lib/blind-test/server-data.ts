@@ -16,6 +16,7 @@ import { resolveViewerShowNsfwPreference } from "@/lib/viewer-nsfw-cookie";
 
 import {
   assembleRevealedComboImages,
+  cellKeyOf,
   extractYPromptPartsFromBootstrap,
 } from "./reveal-media";
 import {
@@ -179,15 +180,6 @@ async function fetchAllPaginated(
 
 function styleLookupKey(runDir: string, yIndex: number): string {
   return `${runDir}|${yIndex}`;
-}
-
-function cellLookupKey(stable: {
-  run_dir: string;
-  y_index: number;
-  x_index: number;
-  batch_index: number;
-}): string {
-  return `${stable.run_dir}:${stable.y_index}:${stable.x_index}:${stable.batch_index}`;
 }
 
 async function resolveViewerContext(
@@ -561,7 +553,7 @@ class BlindMediaUrlBuilder {
     candidate: BlindRawCellCandidate,
     runInfo: BlindRunInfo,
   ): string | null {
-    const cacheKey = cellLookupKey(candidate);
+    const cacheKey = cellKeyOf(candidate);
     if (this.proofCache.has(cacheKey)) {
       return this.proofCache.get(cacheKey) ?? null;
     }
@@ -931,12 +923,12 @@ export async function resolveBlindTestImages(
   );
   const candidatesByCell = new Map<string, BlindRawCellCandidate>();
   for (const candidate of data.pool) {
-    candidatesByCell.set(cellLookupKey(candidate), candidate);
+    candidatesByCell.set(cellKeyOf(candidate), candidate);
   }
 
   const items: BlindResolvedImageItem[] = [];
   for (const stableId of body.images) {
-    const candidate = candidatesByCell.get(cellLookupKey(stableId));
+    const candidate = candidatesByCell.get(cellKeyOf(stableId));
     const runInfo = candidate ? data.runs.get(candidate.run_dir) : undefined;
     const selected =
       candidate && runInfo
@@ -993,7 +985,7 @@ export async function revealBlindTestCombos(
   const candidatesByCell = new Map<string, BlindRawCellCandidate>();
   const candidatesByRunY = new Map<string, BlindRawCellCandidate[]>();
   for (const candidate of data.pool) {
-    candidatesByCell.set(cellLookupKey(candidate), candidate);
+    candidatesByCell.set(cellKeyOf(candidate), candidate);
     const key = styleLookupKey(candidate.run_dir, candidate.y_index);
     const list = candidatesByRunY.get(key);
     if (list) {
