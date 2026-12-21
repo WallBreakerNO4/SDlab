@@ -1,10 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import type {
-  KeyboardEvent as ReactKeyboardEvent,
-  ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useTranslations } from "next-intl";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -23,7 +20,15 @@ import type {
 } from "./types";
 import { getDefaultViewerCapabilities } from "./types";
 import { useViewerGestures } from "./use-viewer-gestures";
+import {
+  MAX_ZOOM_SCALE,
+  MIN_ZOOM_SCALE,
+  ZOOM_EPSILON,
+  useViewerZoom,
+} from "./use-viewer-zoom";
+import type { ViewerContentSize } from "./use-viewer-zoom";
 import { ViewerStageImage } from "./viewer-stage-image";
+import { ViewerZoomControls } from "./viewer-zoom-controls";
 
 const CONTENT_CLASS_NAME =
   "fixed inset-0 z-50 flex h-dvh w-dvw max-w-none flex-col overflow-hidden bg-black/95 text-white outline-none overscroll-contain";
@@ -39,8 +44,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
     return false;
   }
   return (
-    target.closest('input, textarea, select, [contenteditable="true"]') !==
-    null
+    target.closest('input, textarea, select, [contenteditable="true"]') !== null
   );
 }
 
@@ -88,6 +92,8 @@ function FullscreenImageViewerContent({
   const [uncontrolledInfoOpen, setUncontrolledInfoOpen] = useState(
     defaultInfoOpen ?? false,
   );
+  const stageRef = useRef<HTMLDivElement>(null);
+  const contentBoxRef = useRef<HTMLDivElement>(null);
 
   const resolvedInfoOpen = infoOpen ?? uncontrolledInfoOpen;
 
@@ -113,8 +119,96 @@ function FullscreenImageViewerContent({
     [capabilities, source],
   );
 
+  const canZoomCurrentItem =
+    effectiveCapabilities.canZoom &&
+    item !== null &&
+    (item.state ?? "ready") === "ready";
+
+  const getStageRect = useCallback(
+    () => stageRef.current?.getBoundingClientRect() ?? null,
+    [],
+  );
+
+  const getContentBoxSize = useCallback((): ViewerContentSize | null => {
+    const box = contentBoxRef.current;
+    if (!box) return null;
+    const rect = box.getBoundingClientRect();
+    if (
+      !Number.isFinite(rect.width) ||
+      rect.width <= 0 ||
+      !Number.isFinite(rect.height) ||
+      rect.height <= 0
+    ) {
+      return null;
+    }
+    return { width: rect.width, height: rect.height };
+  }, []);
+
+  const getNaturalImageSize = useCallback((): ViewerContentSize | null => {
+    const stage = stageRef.current;
+    if (!stage) return null;
+    const image =
+      stage.querySelector<HTMLImageElement>(
+        'img[data-testid="cell-dialog-display-image"]',
+      ) ?? stage.querySelector<HTMLImageElement>("img");
+    if (!image) return null;
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (
+      !Number.isFinite(width) ||
+      width <= 0 ||
+      !Number.isFinite(height) ||
+      height <= 0
+    ) {
+      return null;
+    }
+    return { width, height };
+  }, []);
+
+  const zoom = useViewerZoom({
+    enabled: canZoomCurrentItem,
+    resetKey: item?.id ?? null,
+    getStageRect,
+    getContentBoxSize,
+    contentAspectWidth: item?.width ?? null,
+    contentAspectHeight: item?.height ?? null,
+    getContentSize: getNaturalImageSize,
+  });
+  const isZoomed = zoom.isZoomed;
+  const reclipZoom = zoom.reclip;
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      reclipZoom();
+    });
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [reclipZoom]);
+
+  useEffect(() => {
+    reclipZoom();
+  }, [
+    reclipZoom,
+    item?.id,
+    item?.displaySrc,
+    item?.isDisplayLoaded,
+    resolvedInfoOpen,
+  ]);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const handleLoad = () => {
+      reclipZoom();
+    };
+    stage.addEventListener("load", handleLoad, true);
+    return () => stage.removeEventListener("load", handleLoad, true);
+  }, [reclipZoom]);
+
   const axisNavigationConfig = effectiveCapabilities.canSwitchAxis
-    ? axisNavigation ?? null
+    ? (axisNavigation ?? null)
     : null;
 
   let axisCanPrev = false;
@@ -148,8 +242,7 @@ function FullscreenImageViewerContent({
     effectiveCapabilities.canNavigateItems && (canNext ?? axisCanNext);
   const effectiveOnPrev = onPrev ?? axisOnPrev;
   const effectiveOnNext = onNext ?? axisOnNext;
-  const shouldShowNavButtons =
-    showNavigationButtons ?? defaultShowNavButtons;
+  const shouldShowNavButtons = showNavigationButtons ?? defaultShowNavButtons;
   const showNavButtons =
     effectiveCapabilities.canNavigateItems && shouldShowNavButtons;
 
@@ -173,6 +266,7 @@ function FullscreenImageViewerContent({
   }, [effectiveCanNext, effectiveOnNext]);
 
   const resolveCanSwipe = useCallback(() => {
+    if (isZoomed()) return false;
     if (
       !effectiveCapabilities.canNavigateItems ||
       !effectiveCapabilities.canSwipeNavigate
@@ -186,14 +280,50 @@ function FullscreenImageViewerContent({
     canSwipe,
     effectiveCapabilities.canNavigateItems,
     effectiveCapabilities.canSwipeNavigate,
+    isZoomed,
   ]);
+
+  const resolveCanZoom = useCallback(
+    () => canZoomCurrentItem,
+    [canZoomCurrentItem],
+  );
 
   const gestureHandlers = useViewerGestures({
     canSwipe: resolveCanSwipe,
     canToggleChrome: effectiveCapabilities.canToggleChrome,
+    canZoom: resolveCanZoom,
+    isZoomed,
+    getZoomState: () => zoom.zoomStateRef.current,
     onPrev: handleGesturePrev,
     onNext: handleGestureNext,
     onToggleChrome: toggleChrome,
+    onPinchMove: ({
+      scaleRatio,
+      centerX,
+      centerY,
+      startCenterX,
+      startCenterY,
+      startState,
+    }) => {
+      zoom.applyPinch(
+        scaleRatio,
+        centerX,
+        centerY,
+        startCenterX,
+        startCenterY,
+        startState,
+        getStageRect(),
+      );
+    },
+    onPanMove: (dx, dy) => {
+      zoom.panBy(dx, dy, getStageRect());
+    },
+    onDoubleTap: (clientX, clientY) => {
+      zoom.toggleDoubleTapZoom(clientX, clientY, getStageRect());
+    },
+    onWheelZoom: (deltaY, clientX, clientY) => {
+      zoom.zoomByWheel(deltaY, clientX, clientY, getStageRect());
+    },
   });
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -219,6 +349,33 @@ function FullscreenImageViewerContent({
     }
 
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (!isEditableTarget(event.target)) {
+      if (event.key === "+" || event.key === "=" || event.key === "Add") {
+        if (canZoomCurrentItem) {
+          event.preventDefault();
+          if (!chromeVisible) setChromeVisible(true);
+          zoom.zoomIn(getStageRect());
+        }
+        return;
+      }
+
+      if (event.key === "-" || event.key === "_" || event.key === "Subtract") {
+        if (canZoomCurrentItem) {
+          event.preventDefault();
+          zoom.zoomOut(getStageRect());
+        }
+        return;
+      }
+
+      if (event.key === "0") {
+        if (canZoomCurrentItem) {
+          event.preventDefault();
+          zoom.resetZoom();
+        }
+        return;
+      }
+    }
 
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       if (isEditableTarget(event.target)) return;
@@ -303,7 +460,8 @@ function FullscreenImageViewerContent({
   const canNextBatch =
     axisNavigationConfig?.canNextBatch ?? batchIndex < batchCount - 1;
   const showBottomBar = Boolean(axisNavigationConfig || footerExtraSlot);
-  const chromeHiddenClassName = !chromeVisible && "pointer-events-none opacity-0";
+  const chromeHiddenClassName =
+    !chromeVisible && "pointer-events-none opacity-0";
 
   return (
     <>
@@ -312,6 +470,8 @@ function FullscreenImageViewerContent({
         data-testid={testIds?.dialog ?? "fullscreen-image-viewer"}
         data-viewer-source={source}
         data-viewer-chrome-visible={chromeVisible ? "true" : "false"}
+        data-viewer-zoom-scale={zoom.scale.toFixed(2)}
+        data-viewer-zoomed={zoom.isZoomedState ? "true" : "false"}
         data-viewer-axis={
           axisNavigationConfig ? axisNavigationConfig.axis : undefined
         }
@@ -320,7 +480,9 @@ function FullscreenImageViewerContent({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
+        <DialogPrimitive.Title className="sr-only">
+          {title}
+        </DialogPrimitive.Title>
         <DialogPrimitive.Description className="sr-only">
           {srDescription ?? title}
         </DialogPrimitive.Description>
@@ -360,17 +522,62 @@ function FullscreenImageViewerContent({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row [@media(min-width:640px)_and_(max-height:500px)]:flex-row">
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
             <div
+              ref={stageRef}
               data-testid="viewer-stage"
               role="group"
               aria-label={t("stageAriaLabel")}
               className="relative flex h-full w-full touch-none select-none items-center justify-center overflow-hidden px-2 py-1 sm:px-14"
               {...gestureHandlers}
             >
-              {renderedStage}
+              <div
+                ref={contentBoxRef}
+                className="relative flex h-full w-full items-center justify-center"
+              >
+                <div
+                  data-testid="viewer-zoom-transform"
+                  data-zoom-scale={zoom.scale.toFixed(2)}
+                  data-zoom-x={Math.round(zoom.x)}
+                  data-zoom-y={Math.round(zoom.y)}
+                  className={cn(
+                    "relative flex h-full w-full items-center justify-center will-change-transform",
+                    zoom.isZoomedState
+                      ? "cursor-grab active:cursor-grabbing"
+                      : undefined,
+                  )}
+                  style={
+                    zoom.isZoomedState
+                      ? {
+                          transform: `translate3d(${zoom.x}px, ${zoom.y}px, 0) scale(${zoom.scale})`,
+                        }
+                      : undefined
+                  }
+                >
+                  {renderedStage}
+                </div>
+              </div>
             </div>
+
+            {effectiveCapabilities.canZoom && canZoomCurrentItem ? (
+              <ViewerZoomControls
+                scale={zoom.scale}
+                isZoomed={zoom.isZoomedState}
+                canZoomIn={
+                  canZoomCurrentItem &&
+                  zoom.scale < MAX_ZOOM_SCALE - ZOOM_EPSILON
+                }
+                canZoomOut={
+                  canZoomCurrentItem &&
+                  zoom.scale > MIN_ZOOM_SCALE + ZOOM_EPSILON
+                }
+                chromeVisible={chromeVisible}
+                onZoomIn={() => zoom.zoomIn(getStageRect())}
+                onZoomOut={() => zoom.zoomOut(getStageRect())}
+                onZoomReset={() => zoom.resetZoom()}
+              />
+            ) : null}
 
             {showNavButtons ? (
               <>
@@ -432,7 +639,7 @@ function FullscreenImageViewerContent({
             <aside
               data-testid="viewer-info-panel"
               data-viewer-chrome="true"
-              className="max-h-[45dvh] min-w-0 shrink-0 overflow-y-auto overscroll-contain border-t border-white/15 bg-zinc-950/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:h-full lg:max-h-none lg:w-80 lg:shrink-0 lg:border-t-0 lg:border-l lg:border-white/15 lg:p-4"
+              className="max-h-[45dvh] min-w-0 shrink-0 overflow-y-auto overscroll-contain border-t border-white/15 bg-zinc-950/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:h-full lg:max-h-none lg:w-80 lg:shrink-0 lg:border-t-0 lg:border-l lg:border-white/15 lg:p-4 [@media(min-width:640px)_and_(max-height:500px)]:h-full [@media(min-width:640px)_and_(max-height:500px)]:max-h-none [@media(min-width:640px)_and_(max-height:500px)]:w-80 [@media(min-width:640px)_and_(max-height:500px)]:border-t-0 [@media(min-width:640px)_and_(max-height:500px)]:border-l [@media(min-width:640px)_and_(max-height:500px)]:border-white/15 [@media(min-width:640px)_and_(max-height:500px)]:p-4"
             >
               {typeof infoDrawerSlot === "function"
                 ? infoDrawerSlot({

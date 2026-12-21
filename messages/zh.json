@@ -365,6 +365,27 @@
     "pending": "待生成",
     "empty": "缺失",
     "error": "加载失败",
-    "stageAriaLabel": "图片预览区域"
+    "stageAriaLabel": "图片预览区域",
+    "zoomControlsLabel": "缩放控制",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "zoomReset": "重置缩放",
+    "zoomLevel": "{percent}%",
+    "infoPanelTitle": "图片信息",
+    "closeInfo": "关闭信息面板",
+    "artistPromptLabel": "Artist Prompt",
+    "commonPromptLabel": "Common Prompt",
+    "copyArtistPrompt": "复制 Artist Prompt",
+    "copyCommonPrompt": "复制 Common Prompt",
+    "copyFailed": "复制失败，请手动复制",
+    "sceneLabel": "场景",
+    "artistLabel": "画师",
+    "batchLabel": "批次",
+    "promptHashLabel": "Prompt Hash",
+    "formatLabel": "格式",
+    "downloading": "下载中...",
+    "downloadFailed": "原图下载失败，请稍后重试。",
+    "downloadUnauthorized": "当前授权已失效或无权下载该图片，请重新登录或刷新后重试。",
+    "downloadLoginRequired": "请先登录后再下载受限图片。"
   }
 }

@@ -365,6 +365,27 @@
     "pending": "Pending",
     "empty": "Missing",
     "error": "Load Failed",
-    "stageAriaLabel": "Image preview area"
+    "stageAriaLabel": "Image preview area",
+    "zoomControlsLabel": "Zoom controls",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "zoomReset": "Reset zoom",
+    "zoomLevel": "{percent}%",
+    "infoPanelTitle": "Image info",
+    "closeInfo": "Close info panel",
+    "artistPromptLabel": "Artist Prompt",
+    "commonPromptLabel": "Common Prompt",
+    "copyArtistPrompt": "Copy Artist Prompt",
+    "copyCommonPrompt": "Copy Common Prompt",
+    "copyFailed": "Copy failed. Please copy manually.",
+    "sceneLabel": "Scene",
+    "artistLabel": "Artist",
+    "batchLabel": "Batch",
+    "promptHashLabel": "Prompt Hash",
+    "formatLabel": "Format",
+    "downloading": "Downloading...",
+    "downloadFailed": "Failed to download original image. Please try again.",
+    "downloadUnauthorized": "Access expired or unauthorized to download this image. Please sign in or refresh and try again.",
+    "downloadLoginRequired": "Sign in to download restricted images."
   }
 }

@@ -12,11 +12,18 @@ export type ViewerMediaState =
   | "pending"
   | "error";
 
+export type ViewerZoomState = {
+  scale: number;
+  x: number;
+  y: number;
+};
+
 export type ViewerCapabilities = {
   canNavigateItems: boolean;
   canSwitchAxis: boolean;
   canToggleChrome: boolean;
   canSwipeNavigate: boolean;
+  canZoom: boolean;
   allowInfoPanel: boolean;
 };
 
@@ -26,6 +33,7 @@ const DEFAULT_VIEWER_CAPABILITIES: Record<ViewerSource, ViewerCapabilities> = {
     canSwitchAxis: false,
     canToggleChrome: true,
     canSwipeNavigate: true,
+    canZoom: true,
     allowInfoPanel: false,
   },
   "model-detail": {
@@ -33,6 +41,7 @@ const DEFAULT_VIEWER_CAPABILITIES: Record<ViewerSource, ViewerCapabilities> = {
     canSwitchAxis: true,
     canToggleChrome: true,
     canSwipeNavigate: true,
+    canZoom: true,
     allowInfoPanel: true,
   },
   favorites: {
@@ -40,6 +49,7 @@ const DEFAULT_VIEWER_CAPABILITIES: Record<ViewerSource, ViewerCapabilities> = {
     canSwitchAxis: false,
     canToggleChrome: true,
     canSwipeNavigate: true,
+    canZoom: true,
     allowInfoPanel: true,
   },
   generic: {
@@ -47,6 +57,7 @@ const DEFAULT_VIEWER_CAPABILITIES: Record<ViewerSource, ViewerCapabilities> = {
     canSwitchAxis: false,
     canToggleChrome: true,
     canSwipeNavigate: true,
+    canZoom: true,
     allowInfoPanel: false,
   },
 };
