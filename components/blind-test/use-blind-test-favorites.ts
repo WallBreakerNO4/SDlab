@@ -20,6 +20,12 @@ import {
   type StyleKey,
 } from "@/lib/style-favorites";
 
+export type BlindFavoritesLoadStatus =
+  | "idle"
+  | "loading"
+  | "loaded"
+  | "error";
+
 /**
  * 盲测结果页收藏状态 hook。
  *
@@ -38,6 +44,9 @@ export function useBlindTestFavorites() {
   );
   const favoriteKeysRef = useRef<ReadonlySet<StyleKey>>(new Set<StyleKey>());
   const [isLoading, setIsLoading] = useState(userId !== null);
+  const [loadStatus, setLoadStatus] = useState<BlindFavoritesLoadStatus>(
+    userId !== null ? "loading" : "idle",
+  );
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<StyleKey>>(
     () => new Set<StyleKey>(),
   );
@@ -116,6 +125,7 @@ export function useBlindTestFavorites() {
         setPendingKeys(new Set<StyleKey>());
         setComparingKeys(new Set<StyleKey>());
         setIsLoading(false);
+        setLoadStatus("idle");
         return;
       }
 
@@ -125,6 +135,7 @@ export function useBlindTestFavorites() {
       setPendingKeys(new Set<StyleKey>());
       setComparingKeys(new Set<StyleKey>());
       setIsLoading(true);
+      setLoadStatus("loading");
       loadGenRef.current = gen;
 
       // 失败时 fetchStyleFavorites 返回 null，保留当前本地状态静默降级
@@ -141,6 +152,9 @@ export function useBlindTestFavorites() {
           }
         }
         commitFavoriteKeys(nextKeys);
+        setLoadStatus("loaded");
+      } else {
+        setLoadStatus("error");
       }
 
       if (loadGenRef.current === gen) {
@@ -159,6 +173,19 @@ export function useBlindTestFavorites() {
       }
     };
   }, [commitFavoriteKeys, userId]);
+
+  const markFavorited = useCallback(
+    (styleKey: StyleKey) => {
+      if (!userId || !isMountedRef.current) return;
+      commitFavoriteKeys(
+        applyFavoriteStyleKeyState(favoriteKeysRef.current, styleKey, true),
+      );
+      if (loadGenRef.current === sessionGenRef.current) {
+        mutatedDuringLoadRef.current.add(styleKey);
+      }
+    },
+    [commitFavoriteKeys, userId],
+  );
 
   const toggleFavorite = useCallback(
     async (combo: BlindRevealedCombo): Promise<boolean> => {
@@ -315,8 +342,10 @@ export function useBlindTestFavorites() {
   return {
     favoriteKeys,
     isLoading,
+    loadStatus,
     pendingKeys,
     comparingKeys,
+    markFavorited,
     toggleFavorite,
     favoriteAndCompare,
   };

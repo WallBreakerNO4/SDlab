@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { GitCompare, Loader2, Star } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Link } from "@/i18n/navigation";
 import {
@@ -21,6 +22,7 @@ export interface BlindTestResultActionsProps {
   isFavoritesLoading: boolean;
   isPending: boolean;
   isComparing: boolean;
+  pendingIntentAction?: BlindResultProtectedAction | null;
   onToggleFavorite: (combo: BlindRevealedCombo) => void | Promise<unknown>;
   onFavoriteAndCompare: (combo: BlindRevealedCombo) => void | Promise<unknown>;
   onRequireLoginForAction: (
@@ -39,6 +41,7 @@ export function BlindTestResultActions({
   isFavoritesLoading,
   isPending,
   isComparing,
+  pendingIntentAction = null,
   onToggleFavorite,
   onFavoriteAndCompare,
   onRequireLoginForAction,
@@ -134,6 +137,16 @@ export function BlindTestResultActions({
           </span>
         </Button>
       )}
+
+      {!isAuthenticated && pendingIntentAction ? (
+        <Badge
+          variant="outline"
+          data-testid="blind-test-pending-favorite-badge"
+          className="min-h-8 max-w-full whitespace-normal px-2.5 py-1 text-[11px] leading-snug text-muted-foreground"
+        >
+          {t("resultPendingFavoriteBadge")}
+        </Badge>
+      ) : null}
 
       <Button
         asChild

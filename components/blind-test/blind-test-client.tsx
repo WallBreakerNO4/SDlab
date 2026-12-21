@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 
 import { AuthLoginDialog } from "@/components/auth-login-dialog";
 import { useAuth } from "@/components/auth-provider";
@@ -21,8 +22,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useUserPreferences } from "@/components/user-preferences-provider";
+import { useRouter } from "@/i18n/navigation";
 import {
   isComboFavorited,
+  resolveStyleFavoriteLabel,
   type BlindResultProtectedAction,
 } from "@/lib/blind-test/result-actions";
 import {
@@ -43,6 +46,14 @@ import {
   type CandidateSlotLoadState,
 } from "@/lib/blind-test/resilience";
 import {
+  clearGuestPendingFavoriteIntent,
+  consumeGuestResultHandoffForUser,
+  executeGuestPendingFavoriteIntent,
+  loadGuestPendingFavoriteIntent,
+  stageGuestFavoriteIntent,
+  stageGuestResultHandoff,
+} from "@/lib/blind-test/guest-handoff";
+import {
   aggregateBlindResults,
   applyDrawnGroup,
   applyExhaustedDraw,
@@ -59,19 +70,24 @@ import {
 } from "@/lib/blind-test/session";
 import { buildBlindDrawRequest } from "@/lib/blind-test/draw-request";
 import {
+  BLIND_PENDING_FAVORITE_TTL_MS,
+  clearGuestRevealHandoff,
   createPersistedInProgressFromFlow,
   createPersistedRevealedResult,
   deleteInProgressSession,
   deleteLastRevealedResult,
   getBlindStorageIdentitySegment,
   loadBlindStorageSnapshot,
+  probeBlindStorageAvailability,
   resolveBlindStorageIdentity,
   saveInProgressSession,
   saveLastRevealedResult,
+  type PendingFavoriteIntent,
   type PersistedBlindGroup,
   type PersistedBlindInProgressSession,
   type PersistedBlindRevealedResult,
 } from "@/lib/blind-test/storage";
+import { upsertStyleFavorite } from "@/lib/style-favorites";
 import {
   parseComboId,
   isBlindCandidateCard,
@@ -112,6 +128,10 @@ import { BlindTestResults } from "./blind-test-results";
 import { BlindTestSessionScope } from "./blind-test-session-scope";
 import { BlindTestStage } from "./blind-test-stage";
 import { BlindTestStart } from "./blind-test-start";
+import {
+  BlindTestStorageLoginDialog,
+  type BlindTestStorageLoginTriggerKind,
+} from "./blind-test-storage-login-dialog";
 import { BlindTestSummary } from "./blind-test-summary";
 import { useBlindTestFavorites } from "./use-blind-test-favorites";
 
@@ -571,19 +591,26 @@ async function loadNextGroupPipeline(
 
 export function BlindTestClient() {
   const t = useTranslations("blindTest");
+  const router = useRouter();
   const { user } = useAuth();
-  const isAuthenticated = user !== null;
   const userId = user?.id ?? null;
+  const isAuthenticated = user !== null;
   const { showNsfw, nsfwEnabled } = useUserPreferences();
   const {
     favoriteKeys,
     isLoading: isFavoritesLoading,
+    loadStatus: favoritesLoadStatus,
     pendingKeys,
     comparingKeys,
+    markFavorited,
     toggleFavorite,
     favoriteAndCompare,
   } = useBlindTestFavorites();
   const [loginDialogOpen, setLoginDialogOpen] = useState(false);
+  const [storageLoginDialog, setStorageLoginDialog] = useState<{
+    triggerKind: BlindTestStorageLoginTriggerKind;
+    targetCombo: BlindRevealedCombo | null;
+  } | null>(null);
   const identity = useMemo(
     () => resolveBlindStorageIdentity(user?.id ?? null),
     [user?.id],
@@ -621,6 +648,24 @@ export function BlindTestClient() {
     useState<PersistedBlindInProgressSession | null>(null);
   const [savedLastRevealed, setSavedLastRevealed] =
     useState<PersistedBlindRevealedResult | null>(null);
+  const [currentRevealedRecord, setCurrentRevealedRecord] =
+    useState<PersistedBlindRevealedResult | null>(null);
+  const currentRevealedRecordRef =
+    useRef<PersistedBlindRevealedResult | null>(null);
+  const currentRevealedOwnerRef = useRef<string | null>(null);
+  const [pendingFavoriteIntent, setPendingFavoriteIntent] =
+    useState<PendingFavoriteIntent | null>(null);
+  const pendingFavoriteIntentRef = useRef<PendingFavoriteIntent | null>(null);
+  const pendingIntentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const activeHandoffRef = useRef<{
+    userId: string;
+    result: PersistedBlindRevealedResult;
+  } | null>(null);
+  const executingPendingRef = useRef(false);
+  const favoriteLoadErrorNotifiedRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
   const sessionCreatedAtRef = useRef<number | null>(null);
   const excludeNsfwInSessionRef = useRef(false);
@@ -641,27 +686,6 @@ export function BlindTestClient() {
   const slotRetryBaseOffsetRef = useRef<Record<number, number>>({});
   const replaceQueueRef = useRef<Promise<void>>(Promise.resolve());
 
-  useEffect(() => {
-    identityRef.current = identity;
-  }, [identity]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const snapshot = loadBlindStorageSnapshot(identity);
-    if (cancelled) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only blind test storage snapshot after mount
-    setStorageAvailable(snapshot.storageAvailable);
-    setSavedInProgress(snapshot.inProgress);
-    setSavedLastRevealed(snapshot.lastRevealed);
-    setStorageReady(true);
-    setLoadedIdentityKey(identityKey);
-    setResumeError(null);
-    setResumeNotice(null);
-    return () => {
-      cancelled = true;
-    };
-  }, [identity, identityKey]);
-
   const flowRef = useRef(flow);
   const catalogRef = useRef<BlindCatalogResponse | null>(null);
   const currentGroupVisibilityRef = useRef<BlindViewerVisibility | null>(null);
@@ -677,6 +701,18 @@ export function BlindTestClient() {
     flowRef.current = nextFlow;
     setFlow(nextFlow);
   }, []);
+
+  const updateCurrentRevealedRecord = useCallback(
+    (
+      record: PersistedBlindRevealedResult | null,
+      ownerSegment: string | null = null,
+    ) => {
+      currentRevealedRecordRef.current = record;
+      currentRevealedOwnerRef.current = record ? ownerSegment : null;
+      setCurrentRevealedRecord(record);
+    },
+    [],
+  );
 
   const updateSlotLoadStates = useCallback(
     (next: Record<number, CandidateSlotLoadState>) => {
@@ -760,6 +796,285 @@ export function BlindTestClient() {
     },
     [],
   );
+
+  const applyPendingFavoriteIntent = useCallback(
+    (intent: PendingFavoriteIntent | null) => {
+      pendingFavoriteIntentRef.current = intent;
+      setPendingFavoriteIntent(intent);
+      if (pendingIntentTimerRef.current) {
+        clearTimeout(pendingIntentTimerRef.current);
+        pendingIntentTimerRef.current = null;
+      }
+      if (!intent) return;
+      const expiresAt =
+        intent.expires_at ??
+        intent.created_at + BLIND_PENDING_FAVORITE_TTL_MS;
+      const delay = Math.max(0, expiresAt - Date.now());
+      pendingIntentTimerRef.current = setTimeout(() => {
+        if (pendingFavoriteIntentRef.current === intent) {
+          pendingFavoriteIntentRef.current = null;
+          setPendingFavoriteIntent(null);
+          clearGuestPendingFavoriteIntent();
+        }
+        pendingIntentTimerRef.current = null;
+      }, delay);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    identityRef.current = identity;
+  }, [identity]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingIntentTimerRef.current) {
+        clearTimeout(pendingIntentTimerRef.current);
+        pendingIntentTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const snapshot = loadBlindStorageSnapshot(identity);
+    if (cancelled) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only blind test storage snapshot after mount
+    setStorageAvailable(snapshot.storageAvailable);
+    setSavedInProgress(snapshot.inProgress);
+    setSavedLastRevealed(snapshot.lastRevealed);
+    setStorageReady(true);
+    setLoadedIdentityKey(identityKey);
+    setResumeError(null);
+    setResumeNotice(null);
+    updateCurrentRevealedRecord(null);
+    if (identity.type === "guest") {
+      const pending = loadGuestPendingFavoriteIntent();
+      applyPendingFavoriteIntent(pending.record);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    applyPendingFavoriteIntent,
+    identity,
+    identityKey,
+    updateCurrentRevealedRecord,
+  ]);
+
+  useEffect(() => {
+    if (phase !== "results" || isAuthenticated) return;
+    const loaded = loadGuestPendingFavoriteIntent();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate guest pending favorite intent from local storage on entering results
+    applyPendingFavoriteIntent(loaded.record);
+  }, [applyPendingFavoriteIntent, isAuthenticated, phase]);
+
+  useEffect(() => {
+    if (phase !== "results" || isAuthenticated) return;
+    const activeRecord = currentRevealedRecordRef.current;
+    if (
+      activeRecord === null ||
+      currentRevealedOwnerRef.current !== "guest" ||
+      !storageAvailable
+    ) {
+      return;
+    }
+    const staged = stageGuestResultHandoff(activeRecord);
+    if (staged.status === "storage_unavailable") {
+      setStorageAvailable(false);
+    }
+  }, [
+    currentRevealedRecord,
+    isAuthenticated,
+    phase,
+    storageAvailable,
+  ]);
+
+  useEffect(() => {
+    if (!userId) {
+      activeHandoffRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    const targetUserId = userId;
+
+    async function restoreGuestResult() {
+      if (
+        activeHandoffRef.current === null ||
+        activeHandoffRef.current.userId !== targetUserId
+      ) {
+        const consumed = consumeGuestResultHandoffForUser(identity);
+        if (cancelled) return;
+        if (consumed.status === "storage_unavailable") {
+          setStorageAvailable(false);
+          return;
+        }
+        if (consumed.status !== "restored") {
+          return;
+        }
+        activeHandoffRef.current = {
+          userId: targetUserId,
+          result: consumed.result,
+        };
+      }
+
+      const pending = activeHandoffRef.current;
+      if (!pending || pending.userId !== targetUserId) return;
+      const record = pending.result;
+      const suppressRestoredToast =
+        loadGuestPendingFavoriteIntent().record?.action ===
+          "favorite_and_compare" ||
+        pendingFavoriteIntentRef.current?.action === "favorite_and_compare";
+
+      try {
+        const response = await fetch("/api/blind-test/reveal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({
+            combos: record.combos,
+            exclude_nsfw_in_session: record.exclude_nsfw_in_session,
+          } satisfies BlindRevealRequest),
+        });
+        if (!response.ok) throw new Error("reveal_request_failed");
+        const payload: unknown = await response.json();
+        const parsed = parseBlindRevealResponse(payload);
+        if (!parsed) throw new Error("reveal_invalid_payload");
+        if (cancelled) return;
+
+        setResults(parsed.results);
+        setCompletedGroups(record.effective_groups_count);
+        commitFlow(
+          lockBlindFlowAsRevealed(
+            createInitialPickingFlow(record.mode, record.target_run_dir),
+          ),
+        );
+        setSummaryReason("manual");
+        setPhase("results");
+        updateCurrentRevealedRecord(
+          record,
+          getBlindStorageIdentitySegment(identity),
+        );
+        setSavedLastRevealed(record);
+        setLoginDialogOpen(false);
+        activeHandoffRef.current = null;
+        if (!suppressRestoredToast) {
+          toast.success(t("guestHandoffRestoredToast"));
+        }
+      } catch {
+        if (cancelled) return;
+        activeHandoffRef.current = null;
+        setSavedLastRevealed(record);
+        setResumeError(t("revealError"));
+      }
+    }
+
+    void restoreGuestResult();
+    return () => {
+      cancelled = true;
+    };
+  }, [commitFlow, identity, t, updateCurrentRevealedRecord, userId]);
+
+  useEffect(() => {
+    if (!userId) {
+      favoriteLoadErrorNotifiedRef.current = null;
+      return;
+    }
+
+    if (favoritesLoadStatus === "error") {
+      if (favoriteLoadErrorNotifiedRef.current === userId) return;
+      const loaded = loadGuestPendingFavoriteIntent();
+      if (loaded.record) {
+        favoriteLoadErrorNotifiedRef.current = userId;
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- user is already authenticated; dismiss any stale login dialog
+        setLoginDialogOpen(false);
+        toast.error(t("guestPendingFavoriteLoadFailedToast"));
+      }
+      return;
+    }
+
+    if (favoritesLoadStatus !== "loaded") return;
+    favoriteLoadErrorNotifiedRef.current = null;
+    if (executingPendingRef.current) return;
+
+    executingPendingRef.current = true;
+    const targetSegment = getBlindStorageIdentitySegment(identity);
+
+    void (async () => {
+      try {
+        const result = await executeGuestPendingFavoriteIntent({
+          existingFavoriteKeys: favoriteKeys,
+          upsertFavorite: upsertStyleFavorite,
+        });
+        if (!isMountedRef.current) return;
+        if (
+          getBlindStorageIdentitySegment(identityRef.current) !== targetSegment
+        ) {
+          return;
+        }
+        if (result.status === "none") return;
+        if (result.status === "storage_unavailable") {
+          setStorageAvailable(false);
+          return;
+        }
+        if (result.status === "expired") {
+          applyPendingFavoriteIntent(null);
+          setLoginDialogOpen(false);
+          toast.info(t("guestPendingFavoriteExpiredToast"));
+          return;
+        }
+        if (result.status === "failed") {
+          setLoginDialogOpen(false);
+          toast.error(t("guestPendingFavoriteFailedToast"));
+          return;
+        }
+
+        applyPendingFavoriteIntent(null);
+        setLoginDialogOpen(false);
+        if (
+          result.outcome === "put_favorite" ||
+          result.outcome === "put_and_compare"
+        ) {
+          markFavorited(result.styleKey);
+        }
+        switch (result.outcome) {
+          case "put_favorite":
+            toast.success(t("guestPendingFavoriteCompletedToast"));
+            break;
+          case "already_favorited":
+            toast.info(t("guestPendingFavoriteAlreadyToast"));
+            break;
+          case "put_and_compare":
+            toast.success(t("guestPendingFavoriteCompareToast"));
+            break;
+          case "compare_existing":
+            toast.info(t("guestPendingFavoriteCompareExistingToast"));
+            break;
+        }
+        if (result.navigateHref) {
+          router.push(result.navigateHref);
+        }
+      } finally {
+        executingPendingRef.current = false;
+      }
+    })();
+  }, [
+    applyPendingFavoriteIntent,
+    favoriteKeys,
+    favoritesLoadStatus,
+    identity,
+    markFavorited,
+    router,
+    t,
+    userId,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1444,6 +1759,8 @@ export function BlindTestClient() {
     clearSlotLoadStates();
     const epoch = sessionEpochRef.current + 1;
     sessionEpochRef.current = epoch;
+    clearGuestRevealHandoff();
+    updateCurrentRevealedRecord(null);
 
     const sessionExcludeNsfw =
       showSessionNsfwToggle && excludeNsfwForNextSession;
@@ -1492,14 +1809,62 @@ export function BlindTestClient() {
     void startSession("model", targetRunDir);
   }
 
-  // T13 会在这里保留游客操作意图并在登录成功后自动续做；T12 先弹出登录框。
   function handleRequireLoginForAction(
     action: BlindResultProtectedAction,
     combo: BlindRevealedCombo,
   ) {
-    void action;
-    void combo;
+    const probe = probeBlindStorageAvailability();
+    if (!probe.available) {
+      setStorageAvailable(false);
+      setStorageLoginDialog({ triggerKind: action, targetCombo: combo });
+      return;
+    }
+
+    const staged = stageGuestFavoriteIntent({
+      styleKey: combo.style_key,
+      label: resolveStyleFavoriteLabel(combo),
+      action,
+      revealedResult:
+        currentRevealedOwnerRef.current === "guest"
+          ? currentRevealedRecordRef.current
+          : null,
+    });
+    if (staged.status === "storage_unavailable") {
+      setStorageAvailable(false);
+      setStorageLoginDialog({ triggerKind: action, targetCombo: combo });
+      return;
+    }
+
+    applyPendingFavoriteIntent(staged.intent);
     setLoginDialogOpen(true);
+  }
+
+  function handleGuestResultLogin() {
+    const probe = probeBlindStorageAvailability();
+    if (!probe.available) {
+      setStorageAvailable(false);
+      setStorageLoginDialog({ triggerKind: "login", targetCombo: null });
+      return;
+    }
+
+    const record =
+      currentRevealedOwnerRef.current === "guest"
+        ? currentRevealedRecordRef.current
+        : null;
+    if (record !== null) {
+      const staged = stageGuestResultHandoff(record);
+      if (staged.status === "storage_unavailable") {
+        setStorageAvailable(false);
+        setStorageLoginDialog({ triggerKind: "login", targetCombo: null });
+        return;
+      }
+    }
+    setLoginDialogOpen(true);
+  }
+
+  function handleClearPendingFavoriteIntent() {
+    clearGuestPendingFavoriteIntent();
+    applyPendingFavoriteIntent(null);
   }
 
   function handleToggleSlot(slotIndex: number) {
@@ -1739,11 +2104,6 @@ export function BlindTestClient() {
       sessionEpochRef.current += 1;
       setNetworkError(null);
       clearSlotLoadStates();
-      setResults(parsed.results);
-      setCompletedGroups(groupsSubmitted);
-      commitFlow(lockBlindFlowAsRevealed(flowRef.current));
-      setPhase("results");
-
       const anonymousSummary = computeBlindAnonymousSummary(
         currentFlow.session.submissions,
       );
@@ -1757,6 +2117,14 @@ export function BlindTestClient() {
         viewedImagesCount: anonymousSummary.viewed_images_count,
         combos,
       });
+      setResults(parsed.results);
+      setCompletedGroups(groupsSubmitted);
+      commitFlow(lockBlindFlowAsRevealed(flowRef.current));
+      setPhase("results");
+      updateCurrentRevealedRecord(
+        record,
+        getBlindStorageIdentitySegment(identityRef.current),
+      );
       const saveResult = saveLastRevealedResult(identityRef.current, record);
       if (!saveResult.storageAvailable) {
         setStorageAvailable(false);
@@ -1786,6 +2154,8 @@ export function BlindTestClient() {
     clearSlotLoadStates();
     const epoch = sessionEpochRef.current + 1;
     sessionEpochRef.current = epoch;
+    clearGuestRevealHandoff();
+    updateCurrentRevealedRecord(null);
 
     const record = savedInProgress;
     try {
@@ -2046,6 +2416,10 @@ export function BlindTestClient() {
       );
       setSummaryReason("manual");
       setPhase("results");
+      updateCurrentRevealedRecord(
+        record,
+        getBlindStorageIdentitySegment(identityRef.current),
+      );
     } catch {
       setResumeError(t("revealError"));
     } finally {
@@ -2083,6 +2457,8 @@ export function BlindTestClient() {
   }
 
   function handleDeleteRevealed() {
+    clearGuestRevealHandoff();
+    updateCurrentRevealedRecord(null);
     const result = deleteLastRevealedResult(identityRef.current);
     if (!result.storageAvailable) {
       setStorageAvailable(false);
@@ -2102,6 +2478,8 @@ export function BlindTestClient() {
     stashedGroupVisibilityRef.current = null;
     lastSubmittedGroupVisibilityRef.current = null;
     setExcludeNsfwForNextSession(false);
+    clearGuestRevealHandoff();
+    updateCurrentRevealedRecord(null);
     setPhase("start");
     setSummaryReason("manual");
     commitFlow(createInitialPickingFlow("free"));
@@ -2338,6 +2716,66 @@ export function BlindTestClient() {
     </>
   ) : null;
 
+  const guestBannerSlot: ReactNode =
+    phase === "results" && !isAuthenticated ? (
+      <div className="flex flex-col gap-3">
+        {pendingFavoriteIntent ? (
+          <section
+            role="status"
+            data-testid="blind-test-pending-favorite-banner"
+            className="flex flex-col gap-3 border border-primary/40 bg-primary/5 px-4 py-3"
+          >
+            <p className="text-sm leading-relaxed text-foreground">
+              {t("guestPendingFavoriteBanner")}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                className="min-h-9 px-3"
+                data-testid="blind-test-pending-login-btn"
+                onClick={handleGuestResultLogin}
+              >
+                {t("guestPendingLoginButton")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="min-h-9 px-3"
+                data-testid="blind-test-clear-pending-btn"
+                onClick={handleClearPendingFavoriteIntent}
+              >
+                {t("guestPendingClearButton")}
+              </Button>
+            </div>
+          </section>
+        ) : null}
+        <section
+          data-testid="blind-test-guest-login-banner"
+          className="flex flex-col gap-3 border border-border/60 bg-muted/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {storageAvailable
+              ? t("guestLoginBannerAvailable")
+              : t("guestLoginBannerUnavailable")}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-9 shrink-0 px-3"
+            data-testid="blind-test-guest-login-btn"
+            onClick={handleGuestResultLogin}
+          >
+            {storageAvailable
+              ? t("guestLoginButton")
+              : t("guestLoginContinueButton")}
+          </Button>
+        </section>
+      </div>
+    ) : null;
+
   return (
     <main
       data-testid="blind-test-page"
@@ -2464,6 +2902,7 @@ export function BlindTestClient() {
             results={results}
             groupsCount={completedGroups}
             storageUnavailable={!storageAvailable}
+            guestBannerSlot={guestBannerSlot}
             onRestart={handleRestart}
             renderCardActions={(combo) => (
               <BlindTestResultActions
@@ -2473,6 +2912,12 @@ export function BlindTestClient() {
                 isFavoritesLoading={isFavoritesLoading}
                 isPending={pendingKeys.has(combo.style_key)}
                 isComparing={comparingKeys.has(combo.style_key)}
+                pendingIntentAction={
+                  !isAuthenticated &&
+                  pendingFavoriteIntent?.style_key === combo.style_key
+                    ? pendingFavoriteIntent.action
+                    : null
+                }
                 onToggleFavorite={toggleFavorite}
                 onFavoriteAndCompare={favoriteAndCompare}
                 onRequireLoginForAction={handleRequireLoginForAction}
@@ -2484,6 +2929,16 @@ export function BlindTestClient() {
       <AuthLoginDialog
         open={loginDialogOpen}
         onOpenChange={setLoginDialogOpen}
+      />
+      <BlindTestStorageLoginDialog
+        open={storageLoginDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setStorageLoginDialog(null);
+        }}
+        triggerKind={storageLoginDialog?.triggerKind ?? "login"}
+        targetCombo={storageLoginDialog?.targetCombo ?? null}
+        allResults={results}
+        onContinueLogin={() => setLoginDialogOpen(true)}
       />
     </main>
   );

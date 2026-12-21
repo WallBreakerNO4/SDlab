@@ -49,6 +49,7 @@ type BlindTestResultsProps = {
   results: BlindRevealedCombo[];
   groupsCount: number;
   storageUnavailable?: boolean;
+  guestBannerSlot?: ReactNode;
   onRestart: () => void;
   renderCardActions?: ResultCardActionsRenderer;
 };
@@ -482,6 +483,7 @@ export function BlindTestResults({
   results,
   groupsCount,
   storageUnavailable = false,
+  guestBannerSlot,
   onRestart,
   renderCardActions,
 }: BlindTestResultsProps) {
@@ -601,6 +603,8 @@ export function BlindTestResults({
           {t("restartButton")}
         </Button>
       </header>
+
+      {guestBannerSlot ?? null}
 
       <div
         data-testid="blind-test-session-ended"

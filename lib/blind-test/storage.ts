@@ -88,6 +88,7 @@ export interface PendingFavoriteIntent {
   label: string;
   action: "favorite" | "favorite_and_compare";
   created_at: number;
+  expires_at?: number;
 }
 
 export interface GuestRevealHandoff {
@@ -903,13 +904,17 @@ export function clearBlindStorageForIdentity(
 function sanitizePendingFavoriteIntent(
   intent: PendingFavoriteIntent,
 ): PendingFavoriteIntent {
-  return {
+  const sanitized: PendingFavoriteIntent = {
     version: BLIND_STORAGE_VERSION,
     style_key: intent.style_key,
     label: intent.label,
     action: intent.action,
     created_at: intent.created_at,
   };
+  if (isFiniteNumber(intent.expires_at)) {
+    sanitized.expires_at = intent.expires_at;
+  }
+  return sanitized;
 }
 
 function isValidPendingFavoriteIntent(
@@ -925,7 +930,8 @@ function isValidPendingFavoriteIntent(
   ) {
     return false;
   }
-  return isFiniteNumber(value.created_at);
+  if (!isFiniteNumber(value.created_at)) return false;
+  return value.expires_at === undefined || isFiniteNumber(value.expires_at);
 }
 
 export function savePendingFavoriteIntent(
@@ -987,7 +993,11 @@ export function loadPendingFavoriteIntent(
     return { record: null, expired: false, storageAvailable: true };
   }
   const record = sanitizePendingFavoriteIntent(parsed);
-  if (getNow(options) - record.created_at >= BLIND_PENDING_FAVORITE_TTL_MS) {
+  const nowMs = getNow(options);
+  if (
+    nowMs - record.created_at >= BLIND_PENDING_FAVORITE_TTL_MS ||
+    (record.expires_at !== undefined && nowMs >= record.expires_at)
+  ) {
     safeRemove(storage, key);
     return { record: null, expired: true, storageAvailable: true };
   }
