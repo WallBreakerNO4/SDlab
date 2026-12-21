@@ -2,6 +2,7 @@ import { parseBlindDrawRequest } from "@/lib/blind-test/draw-request";
 import {
   BlindTestInvalidTargetModelError,
   drawBlindTestGroup,
+  replaceBlindTestSlot,
 } from "@/lib/blind-test/server-data";
 
 export const runtime = "nodejs";
@@ -21,7 +22,9 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   try {
-    const payload = await drawBlindTestGroup(request, body);
+    const payload = body.replace_slot
+      ? await replaceBlindTestSlot(request, body)
+      : await drawBlindTestGroup(request, body);
     return Response.json(payload, {
       headers: { "Cache-Control": "no-store" },
     });

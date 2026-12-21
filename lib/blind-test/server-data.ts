@@ -22,6 +22,7 @@ import {
   drawNextBlindGroup,
   hasDrawableBlindGroup,
   listDrawableCatalogModels,
+  replaceBlindSlot,
 } from "./sampler";
 import {
   isBlindCandidateCard,
@@ -35,6 +36,7 @@ import {
   type BlindImageCategory,
   type BlindImageVariantRef,
   type BlindRawCellCandidate,
+  type BlindReplaceSlotResponse,
   type BlindRevealRequest,
   type BlindRevealResponse,
   type BlindRevealedCombo,
@@ -654,6 +656,47 @@ export async function getBlindCatalog(
   };
 }
 
+function buildAnonymousCandidateCard(
+  candidate: BlindRawCellCandidate,
+  slotIndex: number,
+  slotId: string,
+  subjectKey: string,
+  viewerVariant: BlindViewerVisibility,
+  urlBuilder: BlindMediaUrlBuilder,
+): BlindCandidateCard {
+  const selected = selectVisibleImageVariants(candidate, viewerVariant);
+  if (!selected) {
+    throw new Error("Selected candidate is not visible");
+  }
+  const card: BlindCandidateCard = {
+    slot_index: slotIndex,
+    slot_id: slotId,
+    subject_key: subjectKey,
+    combo_id: makeComboId(candidate.run_dir, candidate.style_key),
+    stable_id: {
+      run_dir: candidate.run_dir,
+      y_index: candidate.y_index,
+      x_index: candidate.x_index,
+      batch_index: candidate.batch_index,
+      cache_key: selected.display.cache_key,
+    },
+    image: {
+      display_url: urlBuilder.buildUrl(candidate, selected.display),
+      thumb_url: selected.thumb
+        ? urlBuilder.buildUrl(candidate, selected.thumb)
+        : null,
+      width: candidate.width,
+      height: candidate.height,
+      blurhash: candidate.blurhash,
+      is_private: selected.isPrivate,
+    },
+  };
+  if (!isBlindCandidateCard(card)) {
+    throw new Error("Invalid anonymous blind candidate");
+  }
+  return card;
+}
+
 export async function drawBlindTestGroup(
   request: Request,
   body: BlindDrawRequest,
@@ -710,41 +753,16 @@ export async function drawBlindTestGroup(
   );
   const cards: BlindCandidateCard[] = [];
   for (const item of selection.group.candidates) {
-    const candidate = item.candidate;
-    const selected = selectVisibleImageVariants(
-      candidate,
-      viewer.viewerVariant,
+    cards.push(
+      buildAnonymousCandidateCard(
+        item.candidate,
+        item.slot_index,
+        item.slot_id,
+        selection.group.subject_key,
+        viewer.viewerVariant,
+        urlBuilder,
+      ),
     );
-    if (!selected) {
-      throw new Error("Selected candidate is not visible");
-    }
-    const card: BlindCandidateCard = {
-      slot_index: item.slot_index,
-      slot_id: item.slot_id,
-      subject_key: selection.group.subject_key,
-      combo_id: makeComboId(candidate.run_dir, candidate.style_key),
-      stable_id: {
-        run_dir: candidate.run_dir,
-        y_index: candidate.y_index,
-        x_index: candidate.x_index,
-        batch_index: candidate.batch_index,
-        cache_key: selected.display.cache_key,
-      },
-      image: {
-        display_url: urlBuilder.buildUrl(candidate, selected.display),
-        thumb_url: selected.thumb
-          ? urlBuilder.buildUrl(candidate, selected.thumb)
-          : null,
-        width: candidate.width,
-        height: candidate.height,
-        blurhash: candidate.blurhash,
-        is_private: selected.isPrivate,
-      },
-    };
-    if (!isBlindCandidateCard(card)) {
-      throw new Error("Invalid anonymous blind candidate");
-    }
-    cards.push(card);
   }
 
   return {
@@ -755,6 +773,76 @@ export async function drawBlindTestGroup(
       subject_key: selection.group.subject_key,
       candidates: cards,
     },
+  };
+}
+
+export async function replaceBlindTestSlot(
+  request: Request,
+  body: BlindDrawRequest,
+): Promise<BlindReplaceSlotResponse> {
+  const slotRequest = body.replace_slot;
+  if (!slotRequest) {
+    throw new Error("Missing replace_slot request");
+  }
+  const supabase = await createSupabaseAuthClient();
+  const viewer = await resolveViewerContext(
+    supabase,
+    request,
+    body.exclude_nsfw_in_session === true,
+  );
+  const data = await loadBlindSourceData(
+    supabase,
+    viewer.viewerVariant,
+    null,
+  );
+
+  const replacement = replaceBlindSlot(
+    data.pool,
+    {
+      mode: body.mode ?? "free",
+      targetRunDir: body.target_run_dir ?? null,
+      shownImageKeys: body.shown_image_keys ?? [],
+      shownStyleKeys: body.shown_style_keys ?? [],
+      shownSubjectKeys: body.shown_subject_keys ?? [],
+      lastSubjectKey: body.last_subject_key ?? null,
+      modelAppearances: body.model_appearances ?? {},
+      groupIndex: slotRequest.group_index,
+      comboHistory: body.combo_history,
+    },
+    {
+      groupIndex: slotRequest.group_index,
+      slotIndex: slotRequest.slot_index,
+      subjectKey: slotRequest.subject_key,
+      keepStyleKeys: slotRequest.keep_style_keys,
+      excludedImageKeys: slotRequest.excluded_image_keys,
+    },
+  );
+
+  if (!replacement.replaced) {
+    return {
+      replaced: false,
+      exhausted: true,
+      viewer_variant: viewer.viewerVariant,
+    };
+  }
+
+  const urlBuilder = new BlindMediaUrlBuilder(
+    viewer.viewerVariant,
+    viewer.nsfwEnabled,
+    data.runs,
+  );
+  const card = buildAnonymousCandidateCard(
+    replacement.candidate.candidate,
+    replacement.candidate.slot_index,
+    replacement.candidate.slot_id,
+    slotRequest.subject_key,
+    viewer.viewerVariant,
+    urlBuilder,
+  );
+  return {
+    replaced: true,
+    viewer_variant: viewer.viewerVariant,
+    candidate: card,
   };
 }
 

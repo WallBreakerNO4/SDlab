@@ -1,6 +1,7 @@
 import { isValidRunDir } from "../comfyui-types";
 import { isStyleKey } from "../style-favorites";
 import {
+  isBlindReplaceSlotRequest,
   parseComboId,
   parseStableImageId,
   type BlindComboHistoryEntry,
@@ -230,6 +231,17 @@ export function parseBlindDrawRequest(
     const comboHistory = parseComboHistory(value.combo_history);
     if (!comboHistory) return null;
     parsed.combo_history = comboHistory;
+  }
+
+  if (value.replace_slot !== undefined) {
+    if (!isBlindReplaceSlotRequest(value.replace_slot)) return null;
+    parsed.replace_slot = {
+      group_index: value.replace_slot.group_index,
+      slot_index: value.replace_slot.slot_index,
+      subject_key: value.replace_slot.subject_key,
+      keep_style_keys: [...value.replace_slot.keep_style_keys],
+      excluded_image_keys: [...value.replace_slot.excluded_image_keys],
+    };
   }
 
   return parsed;

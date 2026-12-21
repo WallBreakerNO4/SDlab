@@ -19,14 +19,24 @@ import {
   moveGridFocus,
   resolveGridColumnCount,
 } from "@/lib/blind-test/grid-navigation";
-import type {
-  BlindCandidateCard,
-  BlindGroup,
-  BlindGroupSubmissionAction,
+import {
+  buildRetryImageUrl,
+  isGroupCompletelyDisplayed,
+  type CandidateSlotLoadState,
+} from "@/lib/blind-test/resilience";
+import {
+  serializeStableImageId,
+  type BlindCandidateCard,
+  type BlindGroup,
+  type BlindGroupSubmissionAction,
 } from "@/lib/blind-test/types";
 import { cn } from "@/lib/utils";
 
 import { BlindTestViewer } from "./blind-test-viewer";
+
+export type BlindTestNetworkError = {
+  context: "next_group" | "replace_slot";
+};
 
 type BlindTestStageProps = {
   currentGroup: BlindGroup | null;
@@ -37,11 +47,20 @@ type BlindTestStageProps = {
   isEditingPrevious: boolean;
   canRollback: boolean;
   errorMessage: string | null;
+  networkError: BlindTestNetworkError | null;
+  completedGroupsCount: number;
+  slotLoadStates: Record<number, CandidateSlotLoadState>;
+  slotRetryBaseOffset: Record<number, number>;
   onToggleSlot: (slotIndex: number) => void;
   onSubmit: (action: BlindGroupSubmissionAction) => void;
   onRollback: () => void;
   onReveal: () => void;
   onExit: () => void;
+  onRetryNetwork: () => void;
+  onEarlySettle: () => void;
+  onImageLoaded: (slotIndex: number, stableKey: string) => void;
+  onImageError: (slotIndex: number, stableKey: string) => void;
+  onRetrySlotImage: (slotIndex: number, stableKey: string) => void;
 };
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -90,22 +109,59 @@ function CandidateCard({
   candidate,
   displayIndex,
   isSelected,
-  disabled,
+  interactionBlocked,
+  slotState,
+  retryBaseOffset,
+  allowManualImageRetry,
   onToggle,
   onZoom,
   registerCardRef,
+  onImageLoaded,
+  onImageError,
+  onRetrySlotImage,
 }: {
   candidate: BlindCandidateCard;
   displayIndex: number;
   isSelected: boolean;
-  disabled: boolean;
+  interactionBlocked: boolean;
+  slotState: CandidateSlotLoadState | undefined;
+  retryBaseOffset: number;
+  allowManualImageRetry: boolean;
   onToggle: (slotIndex: number) => void;
   onZoom: (slotIndex: number, trigger: HTMLElement | null) => void;
   registerCardRef: (slotIndex: number, element: HTMLButtonElement | null) => void;
+  onImageLoaded: (slotIndex: number, stableKey: string) => void;
+  onImageError: (slotIndex: number, stableKey: string) => void;
+  onRetrySlotImage: (slotIndex: number, stableKey: string) => void;
 }) {
   const t = useTranslations("blindTest");
-  const [isLoaded, setIsLoaded] = useState(false);
   const { slot_index: slotIndex, image } = candidate;
+  const stableKey = serializeStableImageId(candidate.stable_id);
+  const status = slotState?.status ?? "loading";
+  const retryCount = slotState?.retry_count ?? 0;
+  const effectiveRetryAttempt = retryBaseOffset + retryCount;
+  const imageSrc = buildRetryImageUrl(image.display_url, effectiveRetryAttempt);
+  const isLoaded = status === "loaded";
+  const isImageRendered = status !== "replacing" && status !== "failed";
+  const imageRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    const element = imageRef.current;
+    if (element && element.complete && element.naturalWidth > 0) {
+      onImageLoaded(slotIndex, stableKey);
+    }
+  }, [imageSrc, status, slotIndex, stableKey, onImageLoaded]);
+
+  const statusText =
+    status === "loading"
+      ? t("imageLoadingLabel")
+      : status === "retrying"
+        ? t("imageRetryingLabel")
+        : status === "replacing"
+          ? t("imageReplacingLabel")
+          : status === "failed"
+            ? t("imageFailedLabel")
+            : null;
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
@@ -114,13 +170,14 @@ function CandidateCard({
         type="button"
         data-testid={`blind-test-card-${slotIndex}`}
         data-blind-test-slot={slotIndex}
+        data-image-status={status}
         aria-pressed={isSelected}
         aria-label={
           isSelected
             ? t("candidateSelectedAria", { index: displayIndex })
             : t("candidateSelectAria", { index: displayIndex })
         }
-        disabled={disabled}
+        disabled={interactionBlocked || !isLoaded}
         onClick={() => onToggle(slotIndex)}
         className={cn(
           "group relative flex h-full min-h-0 w-full min-w-0 flex-1 items-center justify-center overflow-hidden rounded-none border-2 bg-card p-0 text-left transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-70",
@@ -138,19 +195,39 @@ function CandidateCard({
               className="absolute inset-0 h-full w-full opacity-60"
             />
           ) : null}
-          <img
-            src={image.display_url}
-            alt={t("candidateImageAlt", { index: displayIndex })}
-            loading="eager"
-            draggable={false}
-            onLoad={() => setIsLoaded(true)}
-            className="relative z-10 h-full w-full object-contain"
-          />
+          {isImageRendered ? (
+            <img
+              key={`${stableKey}-${effectiveRetryAttempt}`}
+              ref={imageRef}
+              src={imageSrc}
+              alt={t("candidateImageAlt", { index: displayIndex })}
+              loading="eager"
+              draggable={false}
+              onLoad={() => onImageLoaded(slotIndex, stableKey)}
+              onError={() => onImageError(slotIndex, stableKey)}
+              className="relative z-10 h-full w-full object-contain"
+            />
+          ) : null}
+          {statusText ? (
+            <div
+              className={cn(
+                "pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-3 text-center",
+                status !== "loading" && "bg-background/80",
+              )}
+            >
+              <span
+                data-testid={`blind-test-card-status-${slotIndex}`}
+                className="border border-border/60 bg-background/90 px-2 py-1 font-mono text-[10px] tracking-wider text-muted-foreground"
+              >
+                {statusText}
+              </span>
+            </div>
+          ) : null}
         </div>
         {isSelected ? (
           <Badge
             data-testid={`blind-test-card-badge-${slotIndex}`}
-            className="absolute top-2 right-2 z-20 inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider"
+            className="absolute top-2 right-2 z-30 inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider"
           >
             <Check className="size-3" aria-hidden="true" />
             {t("candidateBadgeSelected")}
@@ -161,7 +238,7 @@ function CandidateCard({
         type="button"
         data-testid={`blind-test-zoom-btn-${slotIndex}`}
         aria-label={t("candidateZoomAria", { index: displayIndex })}
-        disabled={disabled}
+        disabled={interactionBlocked || !isLoaded}
         onClick={(event) => {
           event.stopPropagation();
           onZoom(slotIndex, event.currentTarget);
@@ -170,6 +247,19 @@ function CandidateCard({
       >
         <Maximize2 className="size-4" aria-hidden="true" />
       </button>
+      {status === "failed" && allowManualImageRetry ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="mt-2 min-h-9"
+          data-testid={`blind-test-card-retry-${slotIndex}`}
+          disabled={interactionBlocked}
+          onClick={() => onRetrySlotImage(slotIndex, stableKey)}
+        >
+          {t("imageRetryButton")}
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -183,11 +273,20 @@ export function BlindTestStage({
   isEditingPrevious,
   canRollback,
   errorMessage,
+  networkError,
+  completedGroupsCount,
+  slotLoadStates,
+  slotRetryBaseOffset,
   onToggleSlot,
   onSubmit,
   onRollback,
   onReveal,
   onExit,
+  onRetryNetwork,
+  onEarlySettle,
+  onImageLoaded,
+  onImageError,
+  onRetrySlotImage,
 }: BlindTestStageProps) {
   const t = useTranslations("blindTest");
   const [viewerSlotIndex, setViewerSlotIndex] = useState<number | null>(null);
@@ -218,11 +317,12 @@ export function BlindTestStage({
   const openViewer = useCallback(
     (slotIndex: number, trigger: HTMLElement | null = null) => {
       if (isDrawing || isRevealing) return;
+      if (slotLoadStates[slotIndex]?.status !== "loaded") return;
       viewerReturnFocusRef.current =
         trigger ?? cardRefs.current.get(slotIndex) ?? null;
       setViewerSlotIndex(slotIndex);
     },
-    [isDrawing, isRevealing],
+    [isDrawing, isRevealing, slotLoadStates],
   );
 
   const handleViewerOpenChange = useCallback((open: boolean) => {
@@ -479,10 +579,91 @@ export function BlindTestStage({
     );
   }
 
-  if (!currentGroup) return null;
+  const networkErrorPanel = networkError ? (
+    <div
+      role="alert"
+      data-testid="blind-test-network-error"
+      className="flex w-full shrink-0 flex-col gap-3 border border-destructive/40 bg-destructive/5 p-4 text-left"
+    >
+      <div className="flex flex-col gap-1">
+        <h2 className="text-base font-bold tracking-tight text-foreground">
+          {t("networkErrorTitle")}
+        </h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {t("networkErrorDescription")}
+        </p>
+        <p
+          data-testid="blind-test-network-progress-note"
+          className="text-xs leading-relaxed text-foreground"
+        >
+          {t("networkErrorProgressNote", { count: completedGroupsCount })}
+        </p>
+      </div>
+      {errorMessage ? (
+        <p
+          role="status"
+          data-testid="blind-test-error"
+          className="text-xs text-destructive"
+        >
+          {errorMessage}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          className="min-h-10 px-4"
+          data-testid="blind-test-network-retry-btn"
+          disabled={isDrawing || isRevealing}
+          onClick={onRetryNetwork}
+        >
+          {t("networkRetryButton")}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="min-h-10 px-4"
+          data-testid="blind-test-early-settle-btn"
+          disabled={isDrawing || isRevealing}
+          onClick={onEarlySettle}
+        >
+          {t("earlySettleButton")}
+        </Button>
+      </div>
+    </div>
+  ) : null;
+
+  if (!currentGroup) {
+    if (networkError) {
+      return (
+        <section className="mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col justify-center gap-6">
+          {networkErrorPanel}
+        </section>
+      );
+    }
+    if (isDrawing) {
+      return (
+        <section
+          data-testid="blind-test-loading"
+          className="mx-auto flex w-full max-w-3xl flex-col gap-6"
+        >
+          <p
+            role="status"
+            className="border border-border/60 bg-card/60 p-8 text-center text-sm text-muted-foreground"
+          >
+            {t("submittingButton")}
+          </p>
+        </section>
+      );
+    }
+    return null;
+  }
 
   const groupNumber = currentGroup.group_index + 1;
   const disabled = isDrawing || isRevealing;
+  const groupReady = isGroupCompletelyDisplayed(currentGroup, slotLoadStates);
+  const submitDisabled = disabled || !groupReady;
 
   return (
     <section
@@ -490,6 +671,7 @@ export function BlindTestStage({
       data-blind-test-immersive="true"
       className="flex h-full min-h-0 w-full flex-col gap-2"
     >
+      {networkErrorPanel}
       <header className="flex shrink-0 flex-col gap-1.5 border-b border-border/40 pb-2">
         <div className="flex min-h-11 items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -526,18 +708,29 @@ export function BlindTestStage({
           ref={gridRef}
           className="grid h-full min-h-[220px] grid-cols-2 grid-rows-2 gap-2 sm:gap-3 xl:grid-cols-4 xl:grid-rows-1"
         >
-          {candidates.map((candidate) => (
-            <CandidateCard
-              key={`${currentGroup.group_index}-${candidate.slot_index}`}
-              candidate={candidate}
-              displayIndex={candidate.slot_index + 1}
-              isSelected={selectedSet.has(candidate.slot_index)}
-              disabled={disabled}
-              onToggle={onToggleSlot}
-              onZoom={openViewer}
-              registerCardRef={registerCardRef}
-            />
-          ))}
+          {candidates.map((candidate) => {
+            const stableKey = serializeStableImageId(candidate.stable_id);
+            return (
+              <CandidateCard
+                key={`${currentGroup.group_index}-${candidate.slot_index}-${stableKey}`}
+                candidate={candidate}
+                displayIndex={candidate.slot_index + 1}
+                isSelected={selectedSet.has(candidate.slot_index)}
+                interactionBlocked={disabled}
+                slotState={slotLoadStates[candidate.slot_index]}
+                retryBaseOffset={
+                  slotRetryBaseOffset[candidate.slot_index] ?? 0
+                }
+                allowManualImageRetry={isEditingPrevious}
+                onToggle={onToggleSlot}
+                onZoom={openViewer}
+                registerCardRef={registerCardRef}
+                onImageLoaded={onImageLoaded}
+                onImageError={onImageError}
+                onRetrySlotImage={onRetrySlotImage}
+              />
+            );
+          })}
         </div>
       </div>
 
@@ -558,7 +751,7 @@ export function BlindTestStage({
             size="lg"
             className="col-span-2 min-h-11 px-4 sm:col-auto sm:px-5"
             data-testid="blind-test-submit-btn"
-            disabled={disabled}
+            disabled={submitDisabled}
             onClick={() => onSubmit("selected")}
           >
             {isEditingPrevious
@@ -573,7 +766,7 @@ export function BlindTestStage({
             variant="outline"
             className="min-h-11 px-3 sm:px-5"
             data-testid="blind-test-dislike-all-btn"
-            disabled={disabled}
+            disabled={submitDisabled}
             onClick={() => onSubmit("dislike_all")}
           >
             {t("dislikeAllButton")}
@@ -584,7 +777,7 @@ export function BlindTestStage({
             variant="outline"
             className="min-h-11 px-3 sm:px-5"
             data-testid="blind-test-skip-btn"
-            disabled={disabled}
+            disabled={submitDisabled}
             onClick={() => onSubmit("skip")}
           >
             {t("skipGroupButton")}

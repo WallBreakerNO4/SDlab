@@ -26,6 +26,23 @@ import {
   type BlindResultProtectedAction,
 } from "@/lib/blind-test/result-actions";
 import {
+  applyReplacedCandidateToGroup,
+  buildPreloadDrawRequest,
+  buildReplaceSlotRequest,
+  buildRetryImageUrl,
+  createGroupSlotLoadStates,
+  decideNextGroupImageFailure,
+  decideSlotImageError,
+  doesGroupConflictWithCandidates,
+  isGroupCompletelyDisplayed,
+  isReplacementConflictingWithGroup,
+  markSlotImageFailed,
+  markSlotImageLoaded,
+  preserveSelectionAfterSlotReplace,
+  resetSlotLoadStateForCandidate,
+  type CandidateSlotLoadState,
+} from "@/lib/blind-test/resilience";
+import {
   aggregateBlindResults,
   applyDrawnGroup,
   applyExhaustedDraw,
@@ -56,6 +73,7 @@ import {
   type PersistedBlindRevealedResult,
 } from "@/lib/blind-test/storage";
 import {
+  parseComboId,
   isBlindCandidateCard,
   isBlindResolveResponse,
   isStableImageId,
@@ -63,10 +81,12 @@ import {
   type BlindCandidateCard,
   type BlindCandidateImage,
   type BlindCatalogResponse,
+  type BlindDrawRequest,
   type BlindDrawResponse,
   type BlindGroup,
   type BlindGroupSubmissionAction,
   type BlindPickingFlowState,
+  type BlindReplaceSlotResponse,
   type BlindRevealedCombo,
   type BlindRevealedSampleImage,
   type BlindRevealRequest,
@@ -101,6 +121,30 @@ type DrawOutcome =
   | { status: "ok"; draw: BlindDrawResponse }
   | { status: "stale" }
   | { status: "error" };
+
+type NextGroupLoadOutcome =
+  | {
+      kind: "group";
+      group: BlindGroup;
+      imageRetryAttempt: number;
+      viewerVariant: BlindViewerVisibility;
+    }
+  | { kind: "exhausted"; viewerVariant: BlindViewerVisibility }
+  | { kind: "network_error" };
+
+interface PreloadEntry {
+  nextGroupIndex: number;
+  generation: number;
+  status: "loading" | "ready";
+  promise: Promise<NextGroupLoadOutcome>;
+  outcome?: NextGroupLoadOutcome;
+}
+
+type NetworkErrorState =
+  | { context: "next_group"; inviteTriggered: boolean }
+  | { context: "replace_slot"; slotIndex: number; stableKey: string };
+
+const MAX_REPLACEMENT_CONFLICT_RETRIES = 1;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -176,6 +220,30 @@ function parseBlindDrawResponse(value: unknown): BlindDrawResponse | null {
     viewer_variant: value.viewer_variant,
     group,
   };
+}
+
+function parseBlindReplaceSlotResponse(
+  value: unknown,
+): BlindReplaceSlotResponse | null {
+  if (!isRecord(value) || !isBlindViewerVisibility(value.viewer_variant)) {
+    return null;
+  }
+  if (value.replaced === true) {
+    if (!isBlindCandidateCard(value.candidate)) return null;
+    return {
+      replaced: true,
+      viewer_variant: value.viewer_variant,
+      candidate: value.candidate,
+    };
+  }
+  if (value.replaced === false && value.exhausted === true) {
+    return {
+      replaced: false,
+      exhausted: true,
+      viewer_variant: value.viewer_variant,
+    };
+  }
+  return null;
 }
 
 function isBlindSubjectLabel(value: unknown): value is BlindSubjectLabel {
@@ -336,6 +404,171 @@ function rebuildPersistedGroup(
   };
 }
 
+async function postBlindDrawRequest(
+  body: BlindDrawRequest,
+): Promise<BlindDrawResponse | null> {
+  try {
+    const response = await fetch("/api/blind-test/draw", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) return null;
+    const payload: unknown = await response.json();
+    return parseBlindDrawResponse(payload);
+  } catch {
+    return null;
+  }
+}
+
+async function postBlindReplaceSlotRequest(
+  body: BlindDrawRequest,
+): Promise<BlindReplaceSlotResponse | null> {
+  try {
+    const response = await fetch("/api/blind-test/draw", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) return null;
+    const payload: unknown = await response.json();
+    return parseBlindReplaceSlotResponse(payload);
+  } catch {
+    return null;
+  }
+}
+
+function preheatImage(
+  displayUrl: string,
+  retryAttempt: number,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || typeof window.Image === "undefined") {
+      resolve(false);
+      return;
+    }
+    const image = new window.Image();
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      image.onload = null;
+      image.onerror = null;
+      resolve(ok);
+    };
+    image.onload = () => finish(true);
+    image.onerror = () => finish(false);
+    image.src = buildRetryImageUrl(displayUrl, retryAttempt);
+  });
+}
+
+async function preheatGroupImages(
+  group: BlindGroup,
+  retryAttempt: number,
+): Promise<string[]> {
+  const results = await Promise.all(
+    group.candidates.map(async (candidate) => {
+      const ok = await preheatImage(
+        candidate.image.display_url,
+        retryAttempt,
+      );
+      return ok ? null : serializeStableImageId(candidate.stable_id);
+    }),
+  );
+  return results.filter((key): key is string => key !== null);
+}
+
+interface NextGroupLoadPipelineOptions {
+  session: BlindSessionState;
+  activeGroup: BlindGroup | null;
+  nextGroupIndex: number;
+  initialExcludedKeys: string[];
+  excludeNsfwInSession?: boolean;
+  onExcludeKeys?: (keys: string[]) => void;
+}
+
+async function loadNextGroupPipeline(
+  options: NextGroupLoadPipelineOptions,
+): Promise<NextGroupLoadOutcome> {
+  const extraExcludedKeys: string[] = [];
+  const extraExcludedSet = new Set<string>();
+  const failedKeysSeen: string[] = [];
+  const failedKeysSeenSet = new Set<string>();
+  const mergeFailedKeys = (keys: string[]) => {
+    for (const key of keys) {
+      if (!failedKeysSeenSet.has(key)) {
+        failedKeysSeenSet.add(key);
+        failedKeysSeen.push(key);
+      }
+      if (!extraExcludedSet.has(key)) {
+        extraExcludedSet.add(key);
+        extraExcludedKeys.push(key);
+      }
+    }
+  };
+  for (const key of options.initialExcludedKeys) {
+    if (!extraExcludedSet.has(key)) {
+      extraExcludedSet.add(key);
+      extraExcludedKeys.push(key);
+    }
+  }
+
+  const requestGroup = () =>
+    postBlindDrawRequest(
+      buildPreloadDrawRequest(
+        options.session,
+        options.activeGroup,
+        options.nextGroupIndex,
+        extraExcludedKeys,
+        { excludeNsfwInSession: options.excludeNsfwInSession },
+      ),
+    );
+
+  let retryRound = 0;
+  let regroupCount = 0;
+  let draw = await requestGroup();
+  if (!draw) return { kind: "network_error" };
+  if (draw.exhausted) {
+    return { kind: "exhausted", viewerVariant: draw.viewer_variant };
+  }
+  let group = draw.group;
+  let viewerVariant = draw.viewer_variant;
+
+  for (;;) {
+    const failedKeys = await preheatGroupImages(group, retryRound);
+    if (failedKeys.length === 0) {
+      return {
+        kind: "group",
+        group,
+        imageRetryAttempt: retryRound,
+        viewerVariant,
+      };
+    }
+    mergeFailedKeys(failedKeys);
+    const decision = decideNextGroupImageFailure(retryRound, regroupCount);
+    if (decision === "retry_same_group") {
+      retryRound += 1;
+      continue;
+    }
+    if (decision === "regroup") {
+      regroupCount += 1;
+      options.onExcludeKeys?.(failedKeysSeen.slice());
+      retryRound = 0;
+      draw = await requestGroup();
+      if (!draw) return { kind: "network_error" };
+      if (draw.exhausted) {
+        return { kind: "exhausted", viewerVariant: draw.viewer_variant };
+      }
+      group = draw.group;
+      viewerVariant = draw.viewer_variant;
+      continue;
+    }
+    return { kind: "network_error" };
+  }
+}
+
 export function BlindTestClient() {
   const t = useTranslations("blindTest");
   const { user } = useAuth();
@@ -391,6 +624,22 @@ export function BlindTestClient() {
   const sessionIdRef = useRef<string | null>(null);
   const sessionCreatedAtRef = useRef<number | null>(null);
   const excludeNsfwInSessionRef = useRef(false);
+  const [networkError, setNetworkError] = useState<NetworkErrorState | null>(
+    null,
+  );
+  const [slotLoadStates, setSlotLoadStates] = useState<
+    Record<number, CandidateSlotLoadState>
+  >({});
+  const [slotRetryBaseOffset, setSlotRetryBaseOffset] = useState<
+    Record<number, number>
+  >({});
+  const preloadRef = useRef<PreloadEntry | null>(null);
+  const preloadGenerationRef = useRef(0);
+  const excludedBadImageKeysRef = useRef<string[]>([]);
+  const sessionEpochRef = useRef(0);
+  const slotLoadStatesRef = useRef<Record<number, CandidateSlotLoadState>>({});
+  const slotRetryBaseOffsetRef = useRef<Record<number, number>>({});
+  const replaceQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     identityRef.current = identity;
@@ -428,6 +677,89 @@ export function BlindTestClient() {
     flowRef.current = nextFlow;
     setFlow(nextFlow);
   }, []);
+
+  const updateSlotLoadStates = useCallback(
+    (next: Record<number, CandidateSlotLoadState>) => {
+      slotLoadStatesRef.current = next;
+      setSlotLoadStates(next);
+    },
+    [],
+  );
+
+  const initializeSlotLoadStates = useCallback(
+    (group: BlindGroup, baseRetryAttempt = 0) => {
+      const states = createGroupSlotLoadStates(group, "loading");
+      slotLoadStatesRef.current = states;
+      setSlotLoadStates(states);
+      const offsets: Record<number, number> = {};
+      for (const candidate of group.candidates) {
+        offsets[candidate.slot_index] = baseRetryAttempt;
+      }
+      slotRetryBaseOffsetRef.current = offsets;
+      setSlotRetryBaseOffset(offsets);
+    },
+    [],
+  );
+
+  const clearSlotLoadStates = useCallback(() => {
+    slotLoadStatesRef.current = {};
+    setSlotLoadStates({});
+    slotRetryBaseOffsetRef.current = {};
+    setSlotRetryBaseOffset({});
+  }, []);
+
+  const clearPreload = useCallback(() => {
+    preloadRef.current = null;
+    preloadGenerationRef.current += 1;
+  }, []);
+
+  const clearNetworkError = useCallback(() => {
+    setNetworkError(null);
+  }, []);
+
+  const addExcludedBadImageKeys = useCallback((keys: string[]) => {
+    if (keys.length === 0) return;
+    const existing = new Set(excludedBadImageKeysRef.current);
+    let changed = false;
+    for (const key of keys) {
+      if (!existing.has(key)) {
+        existing.add(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      excludedBadImageKeysRef.current = [...existing];
+    }
+  }, []);
+
+  const syncAppliedDrawVisibility = useCallback(
+    (
+      viewerVariant: BlindViewerVisibility,
+      exhausted: boolean,
+      excludeNsfwInSession: boolean,
+    ) => {
+      lastKnownVisibilityRef.current = viewerVariant;
+      currentGroupVisibilityRef.current = exhausted ? null : viewerVariant;
+
+      const currentCatalog = catalogRef.current;
+      if (currentCatalog && viewerVariant !== currentCatalog.viewer_variant) {
+        const expectedNarrowedVariant = resolveBlindVisibility({
+          isAuthenticated: currentCatalog.is_authenticated,
+          globalShowNsfw: currentCatalog.global_show_nsfw,
+          nsfwEnabled: currentCatalog.nsfw_enabled,
+          excludeNsfwInSession: true,
+        });
+        const isExpectedSessionNarrowing =
+          excludeNsfwInSession &&
+          viewerVariant === expectedNarrowedVariant &&
+          expectedNarrowedVariant !== currentCatalog.viewer_variant;
+        if (!isExpectedSessionNarrowing) {
+          setCatalogReloadKey((key) => key + 1);
+        }
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -537,31 +869,11 @@ export function BlindTestClient() {
         const draw = parseBlindDrawResponse(payload);
         if (!draw) return { status: "error" };
 
-        lastKnownVisibilityRef.current = draw.viewer_variant;
-        currentGroupVisibilityRef.current = draw.exhausted
-          ? null
-          : draw.viewer_variant;
-
-        const currentCatalog = catalogRef.current;
-        if (
-          currentCatalog &&
-          draw.viewer_variant !== currentCatalog.viewer_variant
-        ) {
-          const sessionExcluded = excludeNsfwInSession;
-          const expectedNarrowedVariant = resolveBlindVisibility({
-            isAuthenticated: currentCatalog.is_authenticated,
-            globalShowNsfw: currentCatalog.global_show_nsfw,
-            nsfwEnabled: currentCatalog.nsfw_enabled,
-            excludeNsfwInSession: true,
-          });
-          const isExpectedSessionNarrowing =
-            sessionExcluded &&
-            draw.viewer_variant === expectedNarrowedVariant &&
-            expectedNarrowedVariant !== currentCatalog.viewer_variant;
-          if (!isExpectedSessionNarrowing) {
-            setCatalogReloadKey((key) => key + 1);
-          }
-        }
+        syncAppliedDrawVisibility(
+          draw.viewer_variant,
+          draw.exhausted,
+          excludeNsfwInSession,
+        );
 
         return { status: "ok", draw };
       } catch {
@@ -571,13 +883,14 @@ export function BlindTestClient() {
         return { status: "error" };
       }
     },
-    [],
+    [syncAppliedDrawVisibility],
   );
 
   const redrawCurrentGroup = useCallback(
     async (session: BlindSessionState) => {
       setIsDrawing(true);
       setErrorMessage(null);
+      clearNetworkError();
       const outcome = await requestDraw(session, session.submissions.length);
       if (outcome.status === "stale") return;
       if (outcome.status === "error") {
@@ -586,15 +899,437 @@ export function BlindTestClient() {
         return;
       }
       const base = flowRef.current;
-      commitFlow(
-        outcome.draw.exhausted
-          ? applyExhaustedDraw(base)
-          : applyDrawnGroup(base, outcome.draw.group),
-      );
+      if (outcome.draw.exhausted) {
+        commitFlow(applyExhaustedDraw(base));
+        clearSlotLoadStates();
+      } else {
+        commitFlow(applyDrawnGroup(base, outcome.draw.group));
+        initializeSlotLoadStates(outcome.draw.group, 0);
+      }
       setIsDrawing(false);
     },
-    [commitFlow, requestDraw, t],
+    [
+      clearNetworkError,
+      clearSlotLoadStates,
+      commitFlow,
+      initializeSlotLoadStates,
+      requestDraw,
+      t,
+    ],
   );
+
+  function setSlotRetryOffset(slotIndex: number, offset: number) {
+    const next = {
+      ...slotRetryBaseOffsetRef.current,
+      [slotIndex]: offset,
+    };
+    slotRetryBaseOffsetRef.current = next;
+    setSlotRetryBaseOffset(next);
+  }
+
+  function handleSlotImageLoaded(slotIndex: number, stableKey: string) {
+    const current = slotLoadStatesRef.current;
+    const next = markSlotImageLoaded(current, slotIndex, stableKey);
+    if (next !== current) {
+      updateSlotLoadStates(next);
+    }
+  }
+
+  function handleRetrySlotImage(slotIndex: number, stableKey: string) {
+    if (isDrawing || isRevealing) return;
+    if (isBlindFlowRevealed(flowRef.current)) return;
+    const state = slotLoadStatesRef.current[slotIndex];
+    if (!state || state.stable_key !== stableKey || state.status !== "failed") {
+      return;
+    }
+    const offsets = slotRetryBaseOffsetRef.current;
+    setSlotRetryOffset(slotIndex, (offsets[slotIndex] ?? 0) + 1);
+    updateSlotLoadStates({
+      ...slotLoadStatesRef.current,
+      [slotIndex]: {
+        ...state,
+        status: "loading",
+        retry_count: 0,
+      },
+    });
+  }
+
+  function runSlotReplacement(
+    slotIndex: number,
+    stableKey: string,
+  ): Promise<void> {
+    const epoch = sessionEpochRef.current;
+    const task = replaceQueueRef.current.then(async () => {
+      if (sessionEpochRef.current !== epoch) return;
+      const startFlow = flowRef.current;
+      const group = startFlow.current_group;
+      if (!group || isBlindFlowRevealed(startFlow)) return;
+      const storedState = slotLoadStatesRef.current[slotIndex];
+      if (!storedState || storedState.stable_key !== stableKey) return;
+
+      updateSlotLoadStates({
+        ...slotLoadStatesRef.current,
+        [slotIndex]: {
+          ...storedState,
+          status: "replacing",
+        },
+      });
+      addExcludedBadImageKeys([stableKey]);
+
+      let conflictRetryCount = 0;
+      const extraKeepStyleKeys = new Set<string>();
+      for (;;) {
+        if (sessionEpochRef.current !== epoch) return;
+        const latestFlow = flowRef.current;
+        if (isBlindFlowRevealed(latestFlow)) return;
+        const latestGroup = latestFlow.current_group;
+        if (
+          !latestGroup ||
+          latestGroup.group_index !== group.group_index
+        ) {
+          return;
+        }
+        const latestState = slotLoadStatesRef.current[slotIndex];
+        if (!latestState || latestState.stable_key !== stableKey) return;
+
+        const excludeNsfwInSession = Boolean(
+          latestFlow.session.exclude_nsfw_in_session ??
+            excludeNsfwInSessionRef.current,
+        );
+        const body = buildReplaceSlotRequest(
+          latestFlow.session,
+          latestGroup,
+          slotIndex,
+          [...excludedBadImageKeysRef.current],
+          {
+            excludeNsfwInSession,
+            extraKeepStyleKeys: [...extraKeepStyleKeys],
+          },
+        );
+        const response = await postBlindReplaceSlotRequest(body);
+        if (sessionEpochRef.current !== epoch) return;
+        const afterFlow = flowRef.current;
+        if (isBlindFlowRevealed(afterFlow)) return;
+        const afterGroup = afterFlow.current_group;
+        if (
+          !afterGroup ||
+          afterGroup.group_index !== group.group_index
+        ) {
+          return;
+        }
+        const afterState = slotLoadStatesRef.current[slotIndex];
+        if (!afterState || afterState.stable_key !== stableKey) return;
+
+        if (!response) {
+          updateSlotLoadStates(
+            markSlotImageFailed(
+              slotLoadStatesRef.current,
+              slotIndex,
+              stableKey,
+            ),
+          );
+          setNetworkError({
+            context: "replace_slot",
+            slotIndex,
+            stableKey,
+          });
+          return;
+        }
+
+        if (response.replaced) {
+          const replacement = response.candidate;
+          if (
+            isReplacementConflictingWithGroup(
+              replacement,
+              afterGroup,
+              slotIndex,
+            )
+          ) {
+            addExcludedBadImageKeys([
+              serializeStableImageId(replacement.stable_id),
+            ]);
+            const parsedReplacement = parseComboId(replacement.combo_id);
+            if (parsedReplacement) {
+              extraKeepStyleKeys.add(parsedReplacement.styleKey);
+            }
+            if (conflictRetryCount < MAX_REPLACEMENT_CONFLICT_RETRIES) {
+              conflictRetryCount += 1;
+              continue;
+            }
+            await degradeToWholeGroupRedraw(slotIndex, stableKey, epoch);
+            return;
+          }
+
+          const updatedGroup = applyReplacedCandidateToGroup(
+            afterGroup,
+            slotIndex,
+            replacement,
+          );
+          const nextSelected = preserveSelectionAfterSlotReplace(
+            afterFlow.selected_slots,
+            slotIndex,
+          );
+          const nextFlow: BlindPickingFlowState = {
+            ...afterFlow,
+            current_group: updatedGroup,
+            selected_slots: nextSelected,
+          };
+          syncAppliedDrawVisibility(
+            response.viewer_variant,
+            false,
+            excludeNsfwInSession,
+          );
+          commitFlow(nextFlow);
+          persistInProgress(nextFlow);
+          updateSlotLoadStates(
+            resetSlotLoadStateForCandidate(
+              slotLoadStatesRef.current,
+              replacement,
+            ),
+          );
+          setSlotRetryOffset(slotIndex, 0);
+          setNetworkError((previous) =>
+            previous?.context === "replace_slot" &&
+            previous.slotIndex === slotIndex
+              ? null
+              : previous,
+          );
+          const entry = preloadRef.current;
+          if (
+            entry &&
+            entry.status === "ready" &&
+            entry.outcome?.kind === "group" &&
+            doesGroupConflictWithCandidates(entry.outcome.group, updatedGroup)
+          ) {
+            preloadRef.current = null;
+            preloadGenerationRef.current += 1;
+          }
+          return;
+        }
+
+        await degradeToWholeGroupRedraw(slotIndex, stableKey, epoch);
+        return;
+      }
+    });
+    replaceQueueRef.current = task.catch(() => undefined);
+    return task;
+  }
+
+  async function degradeToWholeGroupRedraw(
+    slotIndex: number,
+    stableKey: string,
+    epoch: number,
+  ) {
+    const snapshot = flowRef.current;
+    const group = snapshot.current_group;
+    if (!group || isBlindFlowRevealed(snapshot)) return;
+    const groupIndex = group.group_index;
+    const excludeNsfwInSession = Boolean(
+      snapshot.session.exclude_nsfw_in_session ??
+        excludeNsfwInSessionRef.current,
+    );
+    setIsDrawing(true);
+    setErrorMessage(null);
+    setNetworkError(null);
+    clearPreload();
+    const outcome = await loadNextGroupPipeline({
+      session: snapshot.session,
+      activeGroup: group,
+      nextGroupIndex: groupIndex,
+      initialExcludedKeys: [...excludedBadImageKeysRef.current],
+      excludeNsfwInSession,
+      onExcludeKeys: addExcludedBadImageKeys,
+    });
+    if (sessionEpochRef.current !== epoch) return;
+    const latestFlow = flowRef.current;
+    if (isBlindFlowRevealed(latestFlow)) {
+      setIsDrawing(false);
+      return;
+    }
+    const latestGroup = latestFlow.current_group;
+    if (!latestGroup || latestGroup.group_index !== groupIndex) {
+      setIsDrawing(false);
+      return;
+    }
+
+    if (outcome.kind === "network_error") {
+      setIsDrawing(false);
+      updateSlotLoadStates(
+        markSlotImageFailed(slotLoadStatesRef.current, slotIndex, stableKey),
+      );
+      setNetworkError({
+        context: "replace_slot",
+        slotIndex,
+        stableKey,
+      });
+      return;
+    }
+    if (outcome.kind === "exhausted") {
+      syncAppliedDrawVisibility(
+        outcome.viewerVariant,
+        true,
+        excludeNsfwInSession,
+      );
+      const nextFlow = applyExhaustedDraw(latestFlow);
+      sessionEpochRef.current += 1;
+      commitFlow(nextFlow);
+      persistInProgress(nextFlow);
+      clearSlotLoadStates();
+      setNetworkError(null);
+      setIsDrawing(false);
+      return;
+    }
+    syncAppliedDrawVisibility(
+      outcome.viewerVariant,
+      false,
+      excludeNsfwInSession,
+    );
+    const nextFlow = applyDrawnGroup(latestFlow, outcome.group);
+    sessionEpochRef.current += 1;
+    commitFlow(nextFlow);
+    persistInProgress(nextFlow);
+    initializeSlotLoadStates(outcome.group, outcome.imageRetryAttempt);
+    setNetworkError(null);
+    setIsDrawing(false);
+  }
+
+  function handleSlotImageError(slotIndex: number, stableKey: string) {
+    const currentFlow = flowRef.current;
+    if (isBlindFlowRevealed(currentFlow) || !currentFlow.current_group) return;
+    const currentStates = slotLoadStatesRef.current;
+    const decision = decideSlotImageError(
+      currentStates,
+      slotIndex,
+      stableKey,
+    );
+    if (decision.action === "ignore") return;
+    if (decision.action === "retry") {
+      updateSlotLoadStates(decision.nextStates);
+      return;
+    }
+    if (currentFlow.is_editing_previous) {
+      updateSlotLoadStates(
+        markSlotImageFailed(decision.nextStates, slotIndex, stableKey),
+      );
+      return;
+    }
+    updateSlotLoadStates(decision.nextStates);
+    addExcludedBadImageKeys([stableKey]);
+    void runSlotReplacement(slotIndex, stableKey);
+  }
+
+  async function loadFreshNextGroup(
+    baseFlow: BlindPickingFlowState,
+    nextGroupIndex: number,
+  ): Promise<NextGroupLoadOutcome> {
+    clearPreload();
+    const excludeNsfwInSession = Boolean(
+      baseFlow.session.exclude_nsfw_in_session ??
+        excludeNsfwInSessionRef.current,
+    );
+    return loadNextGroupPipeline({
+      session: baseFlow.session,
+      activeGroup: null,
+      nextGroupIndex,
+      initialExcludedKeys: [...excludedBadImageKeysRef.current],
+      excludeNsfwInSession,
+      onExcludeKeys: addExcludedBadImageKeys,
+    });
+  }
+
+  function commitNextGroupOutcome(
+    baseFlow: BlindPickingFlowState,
+    outcome: NextGroupLoadOutcome,
+    options: { inviteTriggered: boolean },
+  ) {
+    const excludeNsfwInSession = Boolean(
+      baseFlow.session.exclude_nsfw_in_session ??
+        excludeNsfwInSessionRef.current,
+    );
+    if (outcome.kind === "group") {
+      syncAppliedDrawVisibility(
+        outcome.viewerVariant,
+        false,
+        excludeNsfwInSession,
+      );
+      const nextFlow = applyDrawnGroup(baseFlow, outcome.group);
+      commitFlow(nextFlow);
+      persistInProgress(nextFlow);
+      initializeSlotLoadStates(outcome.group, outcome.imageRetryAttempt);
+      setNetworkError(null);
+    } else if (outcome.kind === "exhausted") {
+      syncAppliedDrawVisibility(
+        outcome.viewerVariant,
+        true,
+        excludeNsfwInSession,
+      );
+      const nextFlow = applyExhaustedDraw(baseFlow);
+      commitFlow(nextFlow);
+      persistInProgress(nextFlow);
+      clearSlotLoadStates();
+      setNetworkError(null);
+    } else {
+      currentGroupVisibilityRef.current = null;
+      stashedGroupVisibilityRef.current = null;
+      commitFlow(baseFlow);
+      persistInProgress(baseFlow);
+      clearSlotLoadStates();
+      setNetworkError({
+        context: "next_group",
+        inviteTriggered: options.inviteTriggered,
+      });
+    }
+    setIsDrawing(false);
+  }
+
+  async function handleRetryNetwork() {
+    const error = networkError;
+    if (!error || isDrawing || isRevealing) return;
+    setErrorMessage(null);
+    if (error.context === "replace_slot") {
+      const currentFlow = flowRef.current;
+      if (isBlindFlowRevealed(currentFlow) || !currentFlow.current_group) {
+        setNetworkError(null);
+        return;
+      }
+      const candidate = currentFlow.current_group.candidates.find(
+        (item) => item.slot_index === error.slotIndex,
+      );
+      if (
+        !candidate ||
+        serializeStableImageId(candidate.stable_id) !== error.stableKey
+      ) {
+        setNetworkError(null);
+        return;
+      }
+      setNetworkError(null);
+      await runSlotReplacement(error.slotIndex, error.stableKey);
+      return;
+    }
+
+    const { inviteTriggered } = error;
+    const epoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = epoch;
+    setNetworkError(null);
+    setIsDrawing(true);
+    const baseFlow = flowRef.current;
+    const nextGroupIndex = baseFlow.session.submissions.length;
+    const outcome = await loadFreshNextGroup(baseFlow, nextGroupIndex);
+    if (sessionEpochRef.current !== epoch) return;
+    commitNextGroupOutcome(baseFlow, outcome, { inviteTriggered });
+    if (outcome.kind === "network_error") {
+      setPhase("picking");
+      return;
+    }
+    if (inviteTriggered) {
+      if (outcome.kind === "exhausted") {
+        setSummaryReason("exhausted");
+      } else {
+        setSummaryReason("invite");
+      }
+      setPhase("summary");
+    }
+  }
 
   useEffect(() => {
     if (userId === lastUserIdRef.current && showNsfw === lastShowNsfwRef.current) {
@@ -630,7 +1365,10 @@ export function BlindTestClient() {
         currentFlow.exhausted ||
         phase === "picking" ||
         phase === "summary");
-    if (!hasActiveSession) return;
+    if (!hasActiveSession) {
+      clearPreload();
+      return;
+    }
 
     const reconciled = reconcileFlowForVisibilityChange(currentFlow, {
       previousVisibility,
@@ -645,15 +1383,30 @@ export function BlindTestClient() {
       currentGroupVisibilityRef.current = null;
     }
     drawRequestSeqRef.current += 1;
+    clearPreload();
+    const needsRedraw =
+      phase === "picking" &&
+      (reconciled.droppedCurrentGroup || reconciled.clearedExhausted);
+    if (
+      reconciled.droppedCurrentGroup ||
+      reconciled.clearedExhausted ||
+      reconciled.nextFlow.current_group === null
+    ) {
+      clearSlotLoadStates();
+      clearNetworkError();
+    }
+    if (reconciled.droppedCurrentGroup || reconciled.clearedExhausted) {
+      sessionEpochRef.current += 1;
+    }
     commitFlow(reconciled.nextFlow);
 
-    if (
-      phase === "picking" &&
-      (reconciled.droppedCurrentGroup || reconciled.clearedExhausted)
-    ) {
+    if (needsRedraw) {
       void redrawCurrentGroup(reconciled.nextFlow.session);
     }
   }, [
+    clearNetworkError,
+    clearPreload,
+    clearSlotLoadStates,
     commitFlow,
     nsfwEnabled,
     phase,
@@ -685,6 +1438,12 @@ export function BlindTestClient() {
     setErrorMessage(null);
     setResumeError(null);
     setResumeNotice(null);
+    setNetworkError(null);
+    clearPreload();
+    excludedBadImageKeysRef.current = [];
+    clearSlotLoadStates();
+    const epoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = epoch;
 
     const sessionExcludeNsfw =
       showSessionNsfwToggle && excludeNsfwForNextSession;
@@ -703,7 +1462,7 @@ export function BlindTestClient() {
     excludeNsfwInSessionRef.current = sessionExcludeNsfw;
 
     const outcome = await requestDraw(freshFlow.session, 0);
-    if (outcome.status === "stale") return;
+    if (sessionEpochRef.current !== epoch || outcome.status === "stale") return;
     if (outcome.status === "error") {
       setErrorMessage(t("drawError"));
       setIsDrawing(false);
@@ -715,6 +1474,11 @@ export function BlindTestClient() {
       ? applyExhaustedDraw(freshFlow)
       : applyDrawnGroup(freshFlow, draw.group);
     commitFlow(nextFlow);
+    if (draw.exhausted) {
+      clearSlotLoadStates();
+    } else {
+      initializeSlotLoadStates(draw.group, 0);
+    }
     persistInProgress(nextFlow, { resetSession: true });
     setPhase("picking");
     setIsDrawing(false);
@@ -741,6 +1505,8 @@ export function BlindTestClient() {
   function handleToggleSlot(slotIndex: number) {
     const currentFlow = flowRef.current;
     if (isBlindFlowRevealed(currentFlow) || isDrawing || isRevealing) return;
+    const slotState = slotLoadStatesRef.current[slotIndex];
+    if (!slotState || slotState.status !== "loaded") return;
     const nextFlow = togglePickingSlot(currentFlow, slotIndex);
     commitFlow(nextFlow);
     persistInProgress(nextFlow);
@@ -748,12 +1514,16 @@ export function BlindTestClient() {
 
   async function handleSubmitGroup(action: BlindGroupSubmissionAction) {
     const currentFlow = flowRef.current;
+    const submittedGroup = currentFlow.current_group;
     if (
       isBlindFlowRevealed(currentFlow) ||
-      !currentFlow.current_group ||
+      !submittedGroup ||
       isDrawing ||
       isRevealing
     ) {
+      return;
+    }
+    if (!isGroupCompletelyDisplayed(submittedGroup, slotLoadStatesRef.current)) {
       return;
     }
 
@@ -761,8 +1531,10 @@ export function BlindTestClient() {
       currentGroupVisibilityRef.current ?? lastKnownVisibilityRef.current;
     const commit = commitCurrentGroup(currentFlow, action);
     if (commit.nextFlow === currentFlow) return;
+
     if (!commit.needsDraw) {
       setErrorMessage(null);
+      setNetworkError(null);
       lastSubmittedGroupVisibilityRef.current = submittedGroupVisibility;
       if (
         currentFlow.stashed_next_group !== null &&
@@ -776,49 +1548,75 @@ export function BlindTestClient() {
       stashedGroupVisibilityRef.current = null;
       commitFlow(commit.nextFlow);
       persistInProgress(commit.nextFlow);
+      if (commit.nextFlow.current_group) {
+        initializeSlotLoadStates(commit.nextFlow.current_group, 0);
+      } else {
+        clearSlotLoadStates();
+      }
       return;
     }
 
+    const epoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = epoch;
     setIsDrawing(true);
     setErrorMessage(null);
-
-    const outcome = await requestDraw(
-      commit.nextFlow.session,
-      commit.nextGroupIndex,
-    );
-    if (outcome.status === "stale") return;
-    if (outcome.status === "error") {
-      if (commit.shouldTriggerInvite) {
-        lastSubmittedGroupVisibilityRef.current = submittedGroupVisibility;
-        currentGroupVisibilityRef.current = null;
-        stashedGroupVisibilityRef.current = null;
-        commitFlow(commit.nextFlow);
-        persistInProgress(commit.nextFlow);
-        setSummaryReason("invite");
-        setErrorMessage(t("drawError"));
-        setPhase("summary");
-      } else {
-        setErrorMessage(t("drawError"));
-      }
-      setIsDrawing(false);
-      return;
-    }
-    const draw = outcome.draw;
+    setNetworkError(null);
+    const baseFlow = commit.nextFlow;
     lastSubmittedGroupVisibilityRef.current = submittedGroupVisibility;
     stashedGroupVisibilityRef.current = null;
+    currentGroupVisibilityRef.current = null;
+    commitFlow(baseFlow);
+    persistInProgress(baseFlow);
+    clearSlotLoadStates();
 
-    const nextFlow = draw.exhausted
-      ? applyExhaustedDraw(commit.nextFlow)
-      : applyDrawnGroup(commit.nextFlow, draw.group);
-    commitFlow(nextFlow);
-    persistInProgress(nextFlow);
-    if (commit.shouldTriggerInvite) {
-      setSummaryReason(draw.exhausted ? "exhausted" : "invite");
-      setPhase("summary");
-      setIsDrawing(false);
+    let outcome: NextGroupLoadOutcome;
+    const entry = preloadRef.current;
+    if (entry && entry.nextGroupIndex === commit.nextGroupIndex) {
+      if (entry.status === "ready" && entry.outcome) {
+        outcome = entry.outcome;
+        if (preloadRef.current === entry) clearPreload();
+        if (outcome.kind === "network_error") {
+          outcome = await loadFreshNextGroup(baseFlow, commit.nextGroupIndex);
+        } else if (
+          outcome.kind === "group" &&
+          doesGroupConflictWithCandidates(outcome.group, submittedGroup)
+        ) {
+          outcome = await loadFreshNextGroup(baseFlow, commit.nextGroupIndex);
+        }
+      } else {
+        outcome = await entry.promise;
+        if (preloadRef.current === entry) clearPreload();
+        if (
+          outcome.kind === "group" &&
+          doesGroupConflictWithCandidates(outcome.group, submittedGroup)
+        ) {
+          outcome = await loadFreshNextGroup(baseFlow, commit.nextGroupIndex);
+        }
+      }
+    } else {
+      outcome = await loadFreshNextGroup(baseFlow, commit.nextGroupIndex);
+    }
+
+    if (sessionEpochRef.current !== epoch) return;
+    if (outcome.kind === "network_error") {
+      commitNextGroupOutcome(baseFlow, outcome, {
+        inviteTriggered: commit.shouldTriggerInvite,
+      });
+      setPhase("picking");
       return;
     }
-    setIsDrawing(false);
+
+    commitNextGroupOutcome(baseFlow, outcome, {
+      inviteTriggered: commit.shouldTriggerInvite,
+    });
+    if (commit.shouldTriggerInvite) {
+      if (outcome.kind === "exhausted") {
+        setSummaryReason("exhausted");
+      } else {
+        setSummaryReason("invite");
+      }
+      setPhase("summary");
+    }
   }
 
   function handleRollback() {
@@ -831,21 +1629,33 @@ export function BlindTestClient() {
     currentGroupVisibilityRef.current =
       lastSubmittedGroupVisibilityRef.current ?? lastKnownVisibilityRef.current;
     setErrorMessage(null);
+    setNetworkError(null);
+    clearPreload();
+    sessionEpochRef.current += 1;
     commitFlow(nextFlow);
     persistInProgress(nextFlow);
+    if (nextFlow.current_group) {
+      initializeSlotLoadStates(nextFlow.current_group, 0);
+    } else {
+      clearSlotLoadStates();
+    }
   }
 
   function handleOpenSummary() {
     const currentFlow = flowRef.current;
-    if (
-      isBlindFlowRevealed(currentFlow) ||
-      isDrawing ||
-      isRevealing
-    ) {
+    if (isBlindFlowRevealed(currentFlow) || isDrawing || isRevealing) {
       return;
     }
     setErrorMessage(null);
-    setSummaryReason(currentFlow.exhausted ? "exhausted" : "manual");
+    const inviteTriggered =
+      networkError?.context === "next_group" && networkError.inviteTriggered;
+    setSummaryReason(
+      currentFlow.exhausted
+        ? "exhausted"
+        : inviteTriggered
+          ? "invite"
+          : "manual",
+    );
     setPhase("summary");
   }
 
@@ -867,31 +1677,25 @@ export function BlindTestClient() {
       return;
     }
 
+    const epoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = epoch;
+    setNetworkError(null);
     setIsDrawing(true);
-    const outcome = await requestDraw(
-      currentFlow.session,
-      currentFlow.session.submissions.length,
-    );
-    if (outcome.status === "stale") return;
-    if (outcome.status === "error") {
-      setErrorMessage(t("drawError"));
-      setIsDrawing(false);
+    const nextGroupIndex = currentFlow.session.submissions.length;
+    const outcome = await loadFreshNextGroup(currentFlow, nextGroupIndex);
+    if (sessionEpochRef.current !== epoch) return;
+    const inviteTriggered = summaryReason === "invite";
+    commitNextGroupOutcome(currentFlow, outcome, { inviteTriggered });
+    if (outcome.kind === "group") {
+      setPhase("picking");
       return;
     }
-    const draw = outcome.draw;
-
-    const base = flowRef.current;
-    const nextFlow = draw.exhausted
-      ? applyExhaustedDraw(base)
-      : applyDrawnGroup(base, draw.group);
-    commitFlow(nextFlow);
-    persistInProgress(nextFlow);
-    if (draw.exhausted) {
+    if (outcome.kind === "exhausted") {
       setSummaryReason("exhausted");
-    } else {
-      setPhase("picking");
+      setPhase("summary");
+      return;
     }
-    setIsDrawing(false);
+    setPhase("picking");
   }
 
   async function handleConfirmReveal() {
@@ -931,6 +1735,10 @@ export function BlindTestClient() {
       const payload: unknown = await response.json();
       const parsed = parseBlindRevealResponse(payload);
       if (!parsed) throw new Error("reveal_invalid_payload");
+      clearPreload();
+      sessionEpochRef.current += 1;
+      setNetworkError(null);
+      clearSlotLoadStates();
       setResults(parsed.results);
       setCompletedGroups(groupsSubmitted);
       commitFlow(lockBlindFlowAsRevealed(flowRef.current));
@@ -972,6 +1780,12 @@ export function BlindTestClient() {
     setErrorMessage(null);
     setResumeError(null);
     setResumeNotice(null);
+    setNetworkError(null);
+    clearPreload();
+    excludedBadImageKeysRef.current = [];
+    clearSlotLoadStates();
+    const epoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = epoch;
 
     const record = savedInProgress;
     try {
@@ -1009,6 +1823,7 @@ export function BlindTestClient() {
           return;
         }
       }
+      if (sessionEpochRef.current !== epoch) return;
 
       const rebuiltCurrent = rebuildPersistedGroup(
         record.current_group,
@@ -1074,6 +1889,7 @@ export function BlindTestClient() {
           currentGroupVisibilityRef.current = null;
           stashedGroupVisibilityRef.current = null;
           commitFlow(nextFlow);
+          clearSlotLoadStates();
           setPhase("picking");
           return;
         }
@@ -1082,7 +1898,9 @@ export function BlindTestClient() {
           baseFlow.session,
           baseFlow.session.submissions.length,
         );
-        if (outcome.status === "stale") return;
+        if (sessionEpochRef.current !== epoch || outcome.status === "stale") {
+          return;
+        }
         if (outcome.status === "error") {
           setResumeError(t("resumeError"));
           return;
@@ -1093,6 +1911,11 @@ export function BlindTestClient() {
           : applyDrawnGroup(baseFlow, draw.group);
         commitFlow(nextFlow);
         persistInProgress(nextFlow);
+        if (draw.exhausted) {
+          clearSlotLoadStates();
+        } else {
+          initializeSlotLoadStates(draw.group, 0);
+        }
         setPhase("picking");
         return;
       }
@@ -1110,6 +1933,7 @@ export function BlindTestClient() {
         };
         currentGroupVisibilityRef.current = resolvedVisibility;
         commitFlow(nextFlow);
+        initializeSlotLoadStates(rebuiltCurrent, 0);
         setPhase("picking");
         return;
       }
@@ -1131,6 +1955,7 @@ export function BlindTestClient() {
         currentGroupVisibilityRef.current = resolvedVisibility;
         stashedGroupVisibilityRef.current = null;
         commitFlow(nextFlow);
+        initializeSlotLoadStates(rebuiltStashed, 0);
         persistInProgress(nextFlow);
         setPhase("picking");
         return;
@@ -1150,6 +1975,7 @@ export function BlindTestClient() {
         currentGroupVisibilityRef.current = null;
         stashedGroupVisibilityRef.current = null;
         commitFlow(nextFlow);
+        clearSlotLoadStates();
         persistInProgress(nextFlow);
         setPhase("picking");
         return;
@@ -1159,7 +1985,9 @@ export function BlindTestClient() {
         baseFlow.session,
         baseFlow.session.submissions.length,
       );
-      if (outcome.status === "stale") return;
+      if (sessionEpochRef.current !== epoch || outcome.status === "stale") {
+        return;
+      }
       if (outcome.status === "error") {
         setResumeNotice(null);
         setResumeError(t("resumeError"));
@@ -1171,6 +1999,11 @@ export function BlindTestClient() {
         : applyDrawnGroup(baseFlow, draw.group);
       commitFlow(nextFlow);
       persistInProgress(nextFlow);
+      if (draw.exhausted) {
+        clearSlotLoadStates();
+      } else {
+        initializeSlotLoadStates(draw.group, 0);
+      }
       setPhase("picking");
     } finally {
       setIsResuming(false);
@@ -1200,6 +2033,10 @@ export function BlindTestClient() {
       const payload: unknown = await response.json();
       const parsed = parseBlindRevealResponse(payload);
       if (!parsed) throw new Error("reveal_invalid_payload");
+      clearPreload();
+      sessionEpochRef.current += 1;
+      setNetworkError(null);
+      clearSlotLoadStates();
       setResults(parsed.results);
       setCompletedGroups(record.effective_groups_count);
       commitFlow(
@@ -1219,10 +2056,14 @@ export function BlindTestClient() {
   function handleExitToStart() {
     if (isDrawing || isRevealing || isResuming) return;
     setErrorMessage(null);
+    setNetworkError(null);
     setExcludeNsfwForNextSession(false);
-    if (flow.status === "picking") {
-      persistInProgress(flow);
+    clearPreload();
+    sessionEpochRef.current += 1;
+    if (flowRef.current.status === "picking") {
+      persistInProgress(flowRef.current);
     }
+    clearSlotLoadStates();
     const snapshot = loadBlindStorageSnapshot(identityRef.current);
     setStorageAvailable(snapshot.storageAvailable);
     setSavedInProgress(snapshot.inProgress);
@@ -1251,6 +2092,11 @@ export function BlindTestClient() {
   }
 
   function handleRestart() {
+    sessionEpochRef.current += 1;
+    clearPreload();
+    excludedBadImageKeysRef.current = [];
+    clearSlotLoadStates();
+    setNetworkError(null);
     drawRequestSeqRef.current += 1;
     currentGroupVisibilityRef.current = null;
     stashedGroupVisibilityRef.current = null;
@@ -1279,6 +2125,74 @@ export function BlindTestClient() {
     setStorageReady(true);
     setLoadedIdentityKey(identityKey);
   }
+
+  useEffect(() => {
+    if (
+      phase !== "picking" ||
+      networkError ||
+      isDrawing ||
+      isRevealing ||
+      flow.exhausted ||
+      !flow.current_group ||
+      flow.is_editing_previous
+    ) {
+      return;
+    }
+    const nextGroupIndex = flow.session.submissions.length + 1;
+    const currentGroup = flow.current_group;
+    const existing = preloadRef.current;
+    if (existing && existing.nextGroupIndex === nextGroupIndex) {
+      if (existing.status === "loading") return;
+      if (
+        existing.outcome?.kind === "group" &&
+        doesGroupConflictWithCandidates(existing.outcome.group, currentGroup)
+      ) {
+        preloadRef.current = null;
+        preloadGenerationRef.current += 1;
+      } else {
+        return;
+      }
+    }
+    const generation = preloadGenerationRef.current + 1;
+    preloadGenerationRef.current = generation;
+    const entry: PreloadEntry = {
+      nextGroupIndex,
+      generation,
+      status: "loading",
+      promise: Promise.resolve({ kind: "network_error" }),
+    };
+    entry.promise = loadNextGroupPipeline({
+      session: flow.session,
+      activeGroup: currentGroup,
+      nextGroupIndex,
+      initialExcludedKeys: [...excludedBadImageKeysRef.current],
+      excludeNsfwInSession: Boolean(
+        flow.session.exclude_nsfw_in_session ??
+          excludeNsfwInSessionRef.current,
+      ),
+      onExcludeKeys: (keys) => {
+        const existingKeys = new Set(excludedBadImageKeysRef.current);
+        for (const key of keys) existingKeys.add(key);
+        excludedBadImageKeysRef.current = [...existingKeys];
+      },
+    }).then((outcome) => {
+      if (preloadRef.current === entry) {
+        entry.status = "ready";
+        entry.outcome = outcome;
+      }
+      return outcome;
+    });
+    preloadRef.current = entry;
+  }, [
+    phase,
+    networkError,
+    isDrawing,
+    isRevealing,
+    flow.current_group,
+    flow.exhausted,
+    flow.is_editing_previous,
+    flow.session,
+  ]);
 
   const canStart =
     catalogStatus === "ready" && catalog !== null && catalog.can_start;
@@ -1516,11 +2430,20 @@ export function BlindTestClient() {
               isEditingPrevious={flow.is_editing_previous}
               canRollback={canRollbackPreviousGroup(flow)}
               errorMessage={errorMessage}
+              networkError={networkError}
+              completedGroupsCount={flow.session.submissions.length}
+              slotLoadStates={slotLoadStates}
+              slotRetryBaseOffset={slotRetryBaseOffset}
               onToggleSlot={handleToggleSlot}
               onSubmit={handleSubmitGroup}
               onRollback={handleRollback}
               onReveal={handleOpenSummary}
               onExit={handleExitToStart}
+              onRetryNetwork={handleRetryNetwork}
+              onEarlySettle={handleOpenSummary}
+              onImageLoaded={handleSlotImageLoaded}
+              onImageError={handleSlotImageError}
+              onRetrySlotImage={handleRetrySlotImage}
             />
           </div>
         ) : null}

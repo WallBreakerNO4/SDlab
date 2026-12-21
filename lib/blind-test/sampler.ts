@@ -288,6 +288,77 @@ export function hasDrawableBlindGroup(
   return false;
 }
 
+export interface BlindReplaceSlotContext {
+  groupIndex: number;
+  slotIndex: number;
+  subjectKey: string;
+  keepStyleKeys: string[];
+  excludedImageKeys: string[];
+}
+
+export type BlindSlotReplacement =
+  | { replaced: false }
+  | { replaced: true; candidate: BlindDrawnCandidate };
+
+export function replaceBlindSlot(
+  pool: BlindRawCellCandidate[],
+  context: BlindSamplerContext,
+  slotContext: BlindReplaceSlotContext,
+  rng: () => number = Math.random,
+): BlindSlotReplacement {
+  const normalized = filterAndNormalize(pool, {
+    mode: context.mode,
+    targetRunDir: context.targetRunDir,
+    shownImageKeys: [
+      ...(context.shownImageKeys ?? []),
+      ...slotContext.excludedImageKeys,
+    ],
+  });
+  const history = context.comboHistory ?? {};
+  const keepStyles = new Set(slotContext.keepStyleKeys);
+  const eligible = filterItemsForSubject(
+    normalized.filter(
+      (item) =>
+        item.candidate.subject_key === slotContext.subjectKey &&
+        !keepStyles.has(item.candidate.style_key),
+    ),
+    slotContext.subjectKey,
+    history,
+  );
+  if (eligible.length === 0) {
+    return { replaced: false };
+  }
+
+  const modelAppearances = context.modelAppearances ?? {};
+  const shownStyleKeys = collectShownStyleKeys(
+    context.shownStyleKeys,
+    history,
+  );
+  const shuffled = shuffle(eligible, rng);
+  shuffled.sort((a, b) => {
+    const aModel = modelAppearances[a.candidate.run_dir] ?? 0;
+    const bModel = modelAppearances[b.candidate.run_dir] ?? 0;
+    if (aModel !== bModel) return aModel - bModel;
+    const aShown = shownStyleKeys.has(a.candidate.style_key) ? 1 : 0;
+    const bShown = shownStyleKeys.has(b.candidate.style_key) ? 1 : 0;
+    return aShown - bShown;
+  });
+  const picked = shuffled[0];
+  if (!picked) {
+    return { replaced: false };
+  }
+  const primaryCacheKey =
+    getVariantCacheKeys(picked.candidate)[0] ?? picked.imageKey;
+  return {
+    replaced: true,
+    candidate: {
+      slot_index: slotContext.slotIndex,
+      slot_id: `slot-${slotContext.groupIndex}-${slotContext.slotIndex}-r-${primaryCacheKey}`,
+      candidate: picked.candidate,
+    },
+  };
+}
+
 export function selectNextBlindSubject<T>(
   subjects: BlindSubjectGroup<T>[],
   context: Pick<

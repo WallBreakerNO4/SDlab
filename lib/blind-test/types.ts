@@ -176,6 +176,14 @@ export interface BlindCatalogResponse {
   can_start: boolean;
 }
 
+export interface BlindReplaceSlotRequest {
+  group_index: number;
+  slot_index: number;
+  subject_key: string;
+  keep_style_keys: string[];
+  excluded_image_keys: string[];
+}
+
 export interface BlindDrawRequest {
   mode?: BlindTestMode;
   target_run_dir?: string | null;
@@ -187,6 +195,7 @@ export interface BlindDrawRequest {
   model_appearances?: Record<string, number>;
   group_index?: number;
   combo_history?: Record<string, BlindComboHistoryEntry>;
+  replace_slot?: BlindReplaceSlotRequest;
 }
 
 export type BlindDrawResponse =
@@ -198,6 +207,18 @@ export type BlindDrawResponse =
     };
 
 export type BlindImageUnavailableReason = "permission_or_not_found";
+
+export type BlindReplaceSlotResponse =
+  | {
+      replaced: true;
+      viewer_variant: BlindViewerVisibility;
+      candidate: BlindCandidateCard;
+    }
+  | {
+      replaced: false;
+      exhausted: true;
+      viewer_variant: BlindViewerVisibility;
+    };
 
 export interface BlindRevealedSampleImage {
   stable_id: StableImageId;
@@ -620,4 +641,58 @@ export function resolveBlindResolvedImageItem(
     throw new Error("Invalid resolved blind image item");
   }
   return item;
+}
+
+const MAX_REPLACE_SLOT_STRING_LENGTH = 500;
+const MAX_REPLACE_SLOT_KEEP_STYLE_KEYS = 10;
+const MAX_REPLACE_SLOT_LIST_ITEMS = 10000;
+
+/** 校验单槽替换请求结构，供 draw route 与客户端契约共用。 */
+export function isBlindReplaceSlotRequest(
+  value: unknown,
+): value is BlindReplaceSlotRequest {
+  if (!isRecord(value)) return false;
+  if (
+    !isNonNegativeInteger(value.group_index) ||
+    typeof value.slot_index !== "number" ||
+    !Number.isInteger(value.slot_index) ||
+    value.slot_index < 0 ||
+    value.slot_index > 3 ||
+    typeof value.subject_key !== "string" ||
+    value.subject_key.length === 0 ||
+    value.subject_key.length > MAX_REPLACE_SLOT_STRING_LENGTH
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(value.keep_style_keys) ||
+    value.keep_style_keys.length > MAX_REPLACE_SLOT_KEEP_STYLE_KEYS
+  ) {
+    return false;
+  }
+  for (const styleKey of value.keep_style_keys) {
+    if (
+      typeof styleKey !== "string" ||
+      styleKey.length > MAX_REPLACE_SLOT_STRING_LENGTH ||
+      !isStyleKey(styleKey)
+    ) {
+      return false;
+    }
+  }
+  if (
+    !Array.isArray(value.excluded_image_keys) ||
+    value.excluded_image_keys.length > MAX_REPLACE_SLOT_LIST_ITEMS
+  ) {
+    return false;
+  }
+  for (const imageKey of value.excluded_image_keys) {
+    if (
+      typeof imageKey !== "string" ||
+      imageKey.length > MAX_REPLACE_SLOT_STRING_LENGTH ||
+      parseStableImageId(imageKey) === null
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
