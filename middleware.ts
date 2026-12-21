@@ -49,6 +49,7 @@ const LOCALIZED_PATH_PATTERNS: RegExp[] = [
   /^\/privacy-policy/,       // 隐私政策
   /^\/prompts/,              // Prompt 法典
   /^\/favorites/,            // 收藏页
+  /^\/blind-test/,           // 画风盲测
   /^\/models\//,             // 模型详情页
 ];
 

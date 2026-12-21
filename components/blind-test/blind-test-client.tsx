@@ -1,0 +1,427 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useTranslations } from "next-intl";
+
+import {
+  aggregateBlindResults,
+  createInitialBlindSession,
+  recordBlindGroupSubmission,
+  toggleSlotSelection,
+} from "@/lib/blind-test/session";
+import {
+  isBlindCandidateCard,
+  isStableImageId,
+  type BlindCandidateCard,
+  type BlindCatalogResponse,
+  type BlindDrawRequest,
+  type BlindDrawResponse,
+  type BlindGroup,
+  type BlindRevealedCombo,
+  type BlindRevealedSampleImage,
+  type BlindRevealRequest,
+  type BlindRevealResponse,
+  type BlindSessionState,
+  type BlindSubjectLabel,
+  type BlindViewerVisibility,
+  type BlindYPromptParts,
+} from "@/lib/blind-test/types";
+
+import { BlindTestResults } from "./blind-test-results";
+import { BlindTestStage } from "./blind-test-stage";
+import { BlindTestStart } from "./blind-test-start";
+
+type BlindTestPhase = "start" | "picking" | "results";
+type CatalogStatus = "loading" | "ready" | "error";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isBlindViewerVisibility(
+  value: unknown,
+): value is BlindViewerVisibility {
+  return (
+    value === "public" || value === "auth_sfw" || value === "auth_nsfw"
+  );
+}
+
+function isBlindCatalogResponse(
+  value: unknown,
+): value is BlindCatalogResponse {
+  if (!isRecord(value)) return false;
+  if (
+    !isBlindViewerVisibility(value.viewer_variant) ||
+    typeof value.is_authenticated !== "boolean" ||
+    typeof value.global_show_nsfw !== "boolean" ||
+    typeof value.nsfw_enabled !== "boolean" ||
+    typeof value.can_start !== "boolean" ||
+    !Array.isArray(value.models)
+  ) {
+    return false;
+  }
+  return value.models.every(
+    (model) =>
+      isRecord(model) &&
+      typeof model.run_dir === "string" &&
+      typeof model.name === "string" &&
+      (model.published_at === null || typeof model.published_at === "string"),
+  );
+}
+
+function parseBlindGroup(value: unknown): BlindGroup | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.group_index !== "number" ||
+    !Number.isInteger(value.group_index) ||
+    value.group_index < 0 ||
+    typeof value.subject_key !== "string" ||
+    value.subject_key.length === 0 ||
+    !Array.isArray(value.candidates)
+  ) {
+    return null;
+  }
+  const candidates: BlindCandidateCard[] = [];
+  for (const candidate of value.candidates) {
+    if (!isBlindCandidateCard(candidate)) return null;
+    candidates.push(candidate);
+  }
+  return {
+    group_index: value.group_index,
+    subject_key: value.subject_key,
+    candidates,
+  };
+}
+
+function parseBlindDrawResponse(value: unknown): BlindDrawResponse | null {
+  if (!isRecord(value) || !isBlindViewerVisibility(value.viewer_variant)) {
+    return null;
+  }
+  if (typeof value.exhausted !== "boolean") return null;
+  if (value.exhausted) {
+    return { exhausted: true, viewer_variant: value.viewer_variant };
+  }
+  const group = parseBlindGroup(value.group);
+  if (!group) return null;
+  return {
+    exhausted: false,
+    viewer_variant: value.viewer_variant,
+    group,
+  };
+}
+
+function isBlindSubjectLabel(value: unknown): value is BlindSubjectLabel {
+  if (!isRecord(value)) return false;
+  return (
+    (value.zh === undefined ||
+      value.zh === null ||
+      typeof value.zh === "string") &&
+    (value.en === undefined ||
+      value.en === null ||
+      typeof value.en === "string")
+  );
+}
+
+function isBlindYPromptParts(value: unknown): value is BlindYPromptParts {
+  if (!isRecord(value)) return false;
+  return (
+    (value.artist === null || typeof value.artist === "string") &&
+    (value.common_prompt === null || typeof value.common_prompt === "string")
+  );
+}
+
+function isRevealedSampleImage(
+  value: unknown,
+): value is BlindRevealedSampleImage {
+  if (!isRecord(value)) return false;
+  return (
+    isStableImageId(value.stable_id) &&
+    (value.display_url === null || typeof value.display_url === "string") &&
+    (value.thumb_url === null || typeof value.thumb_url === "string") &&
+    (value.width === null || typeof value.width === "number") &&
+    (value.height === null || typeof value.height === "number") &&
+    (value.blurhash === null || typeof value.blurhash === "string") &&
+    typeof value.is_private === "boolean" &&
+    (value.unavailable === undefined || typeof value.unavailable === "boolean")
+  );
+}
+
+function isRevealedCombo(value: unknown): value is BlindRevealedCombo {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.combo_id === "string" &&
+    typeof value.run_dir === "string" &&
+    typeof value.model_name === "string" &&
+    typeof value.style_key === "string" &&
+    typeof value.y_index === "number" &&
+    typeof value.artist_label === "string" &&
+    (value.y_prompt_parts === undefined ||
+      value.y_prompt_parts === null ||
+      isBlindYPromptParts(value.y_prompt_parts)) &&
+    typeof value.selected_subject_count === "number" &&
+    Array.isArray(value.selected_subject_labels) &&
+    value.selected_subject_labels.every(isBlindSubjectLabel) &&
+    typeof value.selected_count === "number" &&
+    typeof value.shown_count === "number" &&
+    typeof value.selection_rate === "number" &&
+    Array.isArray(value.picked_images) &&
+    value.picked_images.every(isRevealedSampleImage) &&
+    Array.isArray(value.sample_images) &&
+    value.sample_images.every(isRevealedSampleImage)
+  );
+}
+
+function parseBlindRevealResponse(value: unknown): BlindRevealResponse | null {
+  if (!isRecord(value) || !isBlindViewerVisibility(value.viewer_variant)) {
+    return null;
+  }
+  if (!Array.isArray(value.results)) return null;
+  const results: BlindRevealedCombo[] = [];
+  for (const result of value.results) {
+    if (!isRevealedCombo(result)) return null;
+    results.push(result);
+  }
+  return { viewer_variant: value.viewer_variant, results };
+}
+
+export function BlindTestClient() {
+  const t = useTranslations("blindTest");
+
+  const [phase, setPhase] = useState<BlindTestPhase>("start");
+  const [session, setSession] = useState<BlindSessionState>(() =>
+    createInitialBlindSession("free"),
+  );
+  const [currentGroup, setCurrentGroup] = useState<BlindGroup | null>(null);
+  const [selectedSlots, setSelectedSlots] = useState<number[]>([]);
+  const [exhausted, setExhausted] = useState(false);
+  const [results, setResults] = useState<BlindRevealedCombo[]>([]);
+  const [completedGroups, setCompletedGroups] = useState(0);
+  const [catalog, setCatalog] = useState<BlindCatalogResponse | null>(null);
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>("loading");
+  const [catalogReloadKey, setCatalogReloadKey] = useState(0);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [isRevealing, setIsRevealing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    async function loadCatalog() {
+      try {
+        const response = await fetch("/api/blind-test/catalog", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("catalog_request_failed");
+        const payload: unknown = await response.json();
+        if (!isBlindCatalogResponse(payload)) {
+          throw new Error("catalog_invalid_payload");
+        }
+        if (cancelled) return;
+        setCatalog(payload);
+        setCatalogStatus("ready");
+      } catch {
+        if (cancelled) return;
+        setCatalog(null);
+        setCatalogStatus("error");
+      }
+    }
+
+    void loadCatalog();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [catalogReloadKey]);
+
+  async function requestDraw(
+    state: BlindSessionState,
+    groupIndex: number,
+  ): Promise<BlindDrawResponse | null> {
+    const body: BlindDrawRequest = {
+      mode: state.mode,
+      target_run_dir: state.target_run_dir,
+      shown_image_keys: state.shown_image_keys,
+      shown_style_keys: state.shown_style_keys,
+      shown_subject_keys: state.shown_subject_keys,
+      last_subject_key: state.last_subject_key,
+      model_appearances: state.model_appearances,
+      group_index: groupIndex,
+    };
+
+    try {
+      const response = await fetch("/api/blind-test/draw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) return null;
+      const payload: unknown = await response.json();
+      return parseBlindDrawResponse(payload);
+    } catch {
+      return null;
+    }
+  }
+
+  function handleRetryCatalog() {
+    setCatalogStatus("loading");
+    setErrorMessage(null);
+    setCatalogReloadKey((key) => key + 1);
+  }
+
+  async function handleStart() {
+    if (isDrawing || isRevealing) return;
+    setIsDrawing(true);
+    setErrorMessage(null);
+
+    const freshSession = createInitialBlindSession("free");
+    setSession(freshSession);
+    setCurrentGroup(null);
+    setSelectedSlots([]);
+    setExhausted(false);
+    setResults([]);
+    setCompletedGroups(0);
+
+    const draw = await requestDraw(freshSession, 0);
+    if (!draw) {
+      setErrorMessage(t("drawError"));
+      setIsDrawing(false);
+      return;
+    }
+
+    if (draw.exhausted) {
+      setCurrentGroup(null);
+      setExhausted(true);
+    } else {
+      setCurrentGroup(draw.group);
+      setExhausted(false);
+    }
+    setPhase("picking");
+    setIsDrawing(false);
+  }
+
+  function handleToggleSlot(slotIndex: number) {
+    if (isDrawing || isRevealing) return;
+    setSelectedSlots((current) => toggleSlotSelection(current, slotIndex));
+  }
+
+  async function handleSubmitGroup() {
+    if (!currentGroup || isDrawing || isRevealing) return;
+
+    const nextSession = recordBlindGroupSubmission(
+      session,
+      currentGroup,
+      selectedSlots,
+    );
+    const nextGroupIndex = nextSession.submissions.length;
+    setIsDrawing(true);
+    setErrorMessage(null);
+
+    const draw = await requestDraw(nextSession, nextGroupIndex);
+    if (!draw) {
+      setErrorMessage(t("drawError"));
+      setIsDrawing(false);
+      return;
+    }
+
+    setSession(nextSession);
+    setCompletedGroups(nextSession.submissions.length);
+    setSelectedSlots([]);
+    if (draw.exhausted) {
+      setCurrentGroup(null);
+      setExhausted(true);
+    } else {
+      setCurrentGroup(draw.group);
+      setExhausted(false);
+    }
+    setIsDrawing(false);
+  }
+
+  async function handleReveal() {
+    if (isRevealing || isDrawing) return;
+    setIsRevealing(true);
+    setErrorMessage(null);
+
+    const combos = aggregateBlindResults(session.submissions);
+    const groupsSubmitted = session.submissions.length;
+    const body: BlindRevealRequest = { combos };
+
+    try {
+      const response = await fetch("/api/blind-test/reveal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error("reveal_request_failed");
+      const payload: unknown = await response.json();
+      const parsed = parseBlindRevealResponse(payload);
+      if (!parsed) throw new Error("reveal_invalid_payload");
+      setResults(parsed.results);
+      setCompletedGroups(groupsSubmitted);
+      setPhase("results");
+    } catch {
+      setErrorMessage(t("revealError"));
+    } finally {
+      setIsRevealing(false);
+    }
+  }
+
+  function handleRestart() {
+    setPhase("start");
+    setSession(createInitialBlindSession("free"));
+    setCurrentGroup(null);
+    setSelectedSlots([]);
+    setExhausted(false);
+    setResults([]);
+    setCompletedGroups(0);
+    setErrorMessage(null);
+    setIsDrawing(false);
+    setIsRevealing(false);
+  }
+
+  const canStart =
+    catalogStatus === "ready" && catalog !== null && catalog.can_start;
+
+  return (
+    <main
+      data-testid="blind-test-page"
+      className="relative h-full min-h-0 overflow-y-auto overflow-x-hidden"
+    >
+      <div className="mx-auto flex w-full max-w-6xl flex-col px-4 py-6 md:px-8 md:py-10">
+        {phase === "start" ? (
+          <BlindTestStart
+            status={catalogStatus}
+            canStart={canStart}
+            isStarting={isDrawing}
+            errorMessage={errorMessage}
+            onStart={handleStart}
+            onRetryCatalog={handleRetryCatalog}
+          />
+        ) : null}
+        {phase === "picking" ? (
+          <BlindTestStage
+            currentGroup={currentGroup}
+            exhausted={exhausted}
+            selectedSlots={selectedSlots}
+            isDrawing={isDrawing}
+            isRevealing={isRevealing}
+            errorMessage={errorMessage}
+            onToggleSlot={handleToggleSlot}
+            onSubmit={handleSubmitGroup}
+            onReveal={handleReveal}
+          />
+        ) : null}
+        {phase === "results" ? (
+          <BlindTestResults
+            results={results}
+            groupsCount={completedGroups}
+            onRestart={handleRestart}
+          />
+        ) : null}
+      </div>
+    </main>
+  );
+}

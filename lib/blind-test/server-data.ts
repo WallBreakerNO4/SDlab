@@ -1,0 +1,909 @@
+import "server-only";
+
+import { isValidRunDir } from "@/lib/comfyui-types";
+import { isNsfwEnabled } from "@/lib/env/public";
+import { privateObjectProxyUrl, publicObjectUrl } from "@/lib/r2-url";
+import {
+  createRunAdvanceKeyProof,
+  createRunMediaGrant,
+  type ViewerVariant,
+} from "@/lib/run-media-grant";
+import { isStyleKey } from "@/lib/style-favorites";
+import { createSupabaseAuthClient } from "@/lib/supabase-auth";
+import { resolveViewerShowNsfwPreference } from "@/lib/viewer-nsfw-cookie";
+
+import { drawNextBlindGroup, hasDrawableBlindGroup } from "./sampler";
+import {
+  isBlindCandidateCard,
+  makeComboId,
+  serializeStableImageId,
+  type BlindCandidateCard,
+  type BlindCatalogModel,
+  type BlindCatalogResponse,
+  type BlindDrawRequest,
+  type BlindDrawResponse,
+  type BlindImageCategory,
+  type BlindImageVariantRef,
+  type BlindRawCellCandidate,
+  type BlindRevealRequest,
+  type BlindRevealResponse,
+  type BlindRevealedCombo,
+  type BlindRevealedSampleImage,
+  type BlindSubjectLabel,
+  type BlindViewerVisibility,
+} from "./types";
+import {
+  filterEligiblePool,
+  isRunEligibleForBlindTest,
+  normalizeSubjectKey,
+  resolveBlindVisibility,
+  selectVisibleImageVariants,
+} from "./visibility";
+
+const QUERY_PAGE_SIZE = 1000;
+const IN_QUERY_CHUNK_SIZE = 50;
+const GRANT_TTL_SECONDS = 60 * 60 * 24;
+
+const GRID_SELECT_COLUMNS = [
+  "run_dir",
+  "x_index",
+  "y_index",
+  "batch_index",
+  "category",
+  "width",
+  "height",
+  "blurhash",
+  "thumb_webp_bucket",
+  "thumb_webp_r2_key",
+  "thumb_webp_cache_key",
+  "thumb_avif_bucket",
+  "thumb_avif_r2_key",
+  "thumb_avif_cache_key",
+  "display_webp_bucket",
+  "display_webp_r2_key",
+  "display_webp_cache_key",
+  "display_avif_bucket",
+  "display_avif_r2_key",
+  "display_avif_cache_key",
+].join(",");
+
+type AuthSupabaseClient = Awaited<ReturnType<typeof createSupabaseAuthClient>>;
+
+type ViewerContext = {
+  isAuthenticated: boolean;
+  nsfwEnabled: boolean;
+  globalShowNsfw: boolean;
+  viewerVariant: BlindViewerVisibility;
+};
+
+type BlindRunInfo = {
+  runDir: string;
+  name: string;
+  publishedAt: string | null;
+  xColumns: unknown[];
+  releaseId: string;
+  mediaAccessVersion: number;
+};
+
+type BlindStyleItemInfo = {
+  styleKey: string;
+  yIndex: number;
+  label: string;
+};
+
+type BlindSourceData = {
+  pool: BlindRawCellCandidate[];
+  runs: Map<string, BlindRunInfo>;
+  styleItemsByRunY: Map<string, BlindStyleItemInfo>;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getNonEmptyString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function getNonNegativeInteger(value: unknown): number | null {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+async function fetchAllPaginated(
+  fetchPage: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: unknown; error: unknown }>,
+): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await fetchPage(
+      from,
+      from + QUERY_PAGE_SIZE - 1,
+    );
+    if (error) {
+      throw new Error("Blind test query failed");
+    }
+    const page = Array.isArray(data) ? data : [];
+    for (const row of page) {
+      if (isRecord(row)) rows.push(row);
+    }
+    if (page.length < QUERY_PAGE_SIZE) break;
+    from += QUERY_PAGE_SIZE;
+  }
+  return rows;
+}
+
+function styleLookupKey(runDir: string, yIndex: number): string {
+  return `${runDir}|${yIndex}`;
+}
+
+function cellLookupKey(stable: {
+  run_dir: string;
+  y_index: number;
+  x_index: number;
+  batch_index: number;
+}): string {
+  return `${stable.run_dir}:${stable.y_index}:${stable.x_index}:${stable.batch_index}`;
+}
+
+async function resolveViewerContext(
+  supabase: AuthSupabaseClient,
+  request: Request,
+  excludeNsfwInSession: boolean,
+): Promise<ViewerContext> {
+  let isAuthenticated = false;
+  try {
+    const { data, error } = await supabase.auth.getUser();
+    if (!error && data.user) {
+      isAuthenticated = true;
+    }
+  } catch {
+    isAuthenticated = false;
+  }
+
+  const nsfwEnabled = isNsfwEnabled();
+  const cookieHeader = request.headers.get("cookie");
+  const globalShowNsfw = resolveViewerShowNsfwPreference(
+    cookieHeader,
+    nsfwEnabled,
+  );
+  const viewerVariant = resolveBlindVisibility({
+    isAuthenticated,
+    globalShowNsfw,
+    nsfwEnabled,
+    excludeNsfwInSession,
+  });
+  return { isAuthenticated, nsfwEnabled, globalShowNsfw, viewerVariant };
+}
+
+function parseXColumn(value: unknown):
+  | {
+      type?: string | null;
+      description?: BlindSubjectLabel | null;
+    }
+  | undefined {
+  if (!isRecord(value)) return undefined;
+  const descriptionRaw = value.description;
+  let description: BlindSubjectLabel | null = null;
+  if (isRecord(descriptionRaw)) {
+    description = {
+      zh: typeof descriptionRaw.zh === "string" ? descriptionRaw.zh : null,
+      en: typeof descriptionRaw.en === "string" ? descriptionRaw.en : null,
+    };
+  }
+  return {
+    type: typeof value.type === "string" ? value.type : null,
+    description,
+  };
+}
+
+function buildVariantRef(
+  row: Record<string, unknown>,
+  prefix: "thumb_webp" | "thumb_avif" | "display_webp" | "display_avif",
+): BlindImageVariantRef | null {
+  const bucket = row[`${prefix}_bucket`];
+  const key = row[`${prefix}_r2_key`];
+  const cacheKey = row[`${prefix}_cache_key`];
+  if (bucket !== "public" && bucket !== "private") return null;
+  if (typeof key !== "string" || !key.startsWith("runs/")) return null;
+  if (typeof cacheKey !== "string" || cacheKey.length === 0) return null;
+  return { bucket, key, cache_key: cacheKey };
+}
+
+async function loadBlindSourceData(
+  supabase: AuthSupabaseClient,
+  visibility: BlindViewerVisibility,
+  scopeRunDirs: string[] | null,
+): Promise<BlindSourceData> {
+  const viewRows = await fetchAllPaginated(async (from, to) => {
+    const res = await supabase
+      .from("run_view_index")
+      .select("run_dir,release_id,media_access_version")
+      .order("run_dir", { ascending: true })
+      .range(from, to);
+    return { data: res.data, error: res.error };
+  });
+
+  const viewIndexByRunDir = new Map<
+    string,
+    { releaseId: string; mediaAccessVersion: number }
+  >();
+  for (const row of viewRows) {
+    const runDir = row.run_dir;
+    const releaseId = getNonEmptyString(row.release_id);
+    const mediaAccessVersion = getNonNegativeInteger(
+      row.media_access_version,
+    );
+    if (
+      typeof runDir !== "string" ||
+      !isValidRunDir(runDir) ||
+      !releaseId ||
+      mediaAccessVersion === null
+    ) {
+      continue;
+    }
+    viewIndexByRunDir.set(runDir, { releaseId, mediaAccessVersion });
+  }
+
+  const listRows = await fetchAllPaginated(async (from, to) => {
+    const res = await supabase
+      .from("run_list_items")
+      .select("run_dir,status,model_name,published_at,created_at")
+      .order("run_dir", { ascending: true })
+      .range(from, to);
+    return { data: res.data, error: res.error };
+  });
+
+  const listByRunDir = new Map<
+    string,
+    { status: unknown; modelName: string | null; publishedAt: string | null }
+  >();
+  for (const row of listRows) {
+    const runDir = row.run_dir;
+    if (typeof runDir !== "string") continue;
+    const publishedAt =
+      getNonEmptyString(row.published_at) ??
+      getNonEmptyString(row.created_at);
+    listByRunDir.set(runDir, {
+      status: row.status,
+      modelName: getNonEmptyString(row.model_name),
+      publishedAt,
+    });
+  }
+
+  const scopeSet = scopeRunDirs ? new Set(scopeRunDirs) : null;
+  const eligibleRunDirs: string[] = [];
+  for (const [runDir] of viewIndexByRunDir) {
+    if (scopeSet && !scopeSet.has(runDir)) continue;
+    const listItem = listByRunDir.get(runDir);
+    if (!listItem) continue;
+    if (
+      !isRunEligibleForBlindTest({
+        hasViewIndex: true,
+        status: listItem.status,
+      })
+    ) {
+      continue;
+    }
+    eligibleRunDirs.push(runDir);
+  }
+  eligibleRunDirs.sort();
+
+  const runs = new Map<string, BlindRunInfo>();
+  const styleItemsByRunY = new Map<string, BlindStyleItemInfo>();
+  const pool: BlindRawCellCandidate[] = [];
+  if (eligibleRunDirs.length === 0) {
+    return { pool, runs, styleItemsByRunY };
+  }
+
+  const runRows: Record<string, unknown>[] = [];
+  for (const chunk of chunkArray(eligibleRunDirs, IN_QUERY_CHUNK_SIZE)) {
+    const rows = await fetchAllPaginated(async (from, to) => {
+      const res = await supabase
+        .from("runs")
+        .select("run_dir,model_name,x_columns")
+        .in("run_dir", chunk)
+        .order("run_dir", { ascending: true })
+        .range(from, to);
+      return { data: res.data, error: res.error };
+    });
+    runRows.push(...rows);
+  }
+  const runRowByRunDir = new Map<
+    string,
+    { modelName: string | null; xColumns: unknown[] }
+  >();
+  for (const row of runRows) {
+    const runDir = row.run_dir;
+    if (typeof runDir !== "string") continue;
+    runRowByRunDir.set(runDir, {
+      modelName: getNonEmptyString(row.model_name),
+      xColumns: Array.isArray(row.x_columns) ? row.x_columns : [],
+    });
+  }
+
+  for (const runDir of eligibleRunDirs) {
+    const view = viewIndexByRunDir.get(runDir);
+    const listItem = listByRunDir.get(runDir);
+    if (!view || !listItem) continue;
+    const runRow = runRowByRunDir.get(runDir);
+    runs.set(runDir, {
+      runDir,
+      name: runRow?.modelName ?? listItem.modelName ?? "",
+      publishedAt: listItem.publishedAt,
+      xColumns: runRow?.xColumns ?? [],
+      releaseId: view.releaseId,
+      mediaAccessVersion: view.mediaAccessVersion,
+    });
+  }
+
+  const styleRows: Record<string, unknown>[] = [];
+  for (const chunk of chunkArray(eligibleRunDirs, IN_QUERY_CHUNK_SIZE)) {
+    const rows = await fetchAllPaginated(async (from, to) => {
+      const res = await supabase
+        .from("run_style_items")
+        .select("run_dir,style_key,y_index,label")
+        .in("run_dir", chunk)
+        .order("run_dir", { ascending: true })
+        .order("y_index", { ascending: true })
+        .range(from, to);
+      return { data: res.data, error: res.error };
+    });
+    styleRows.push(...rows);
+  }
+  for (const row of styleRows) {
+    const runDir = row.run_dir;
+    const styleKey = row.style_key;
+    const yIndex = getNonNegativeInteger(row.y_index);
+    if (
+      typeof runDir !== "string" ||
+      !isStyleKey(styleKey) ||
+      yIndex === null
+    ) {
+      continue;
+    }
+    const label = typeof row.label === "string" ? row.label : "";
+    styleItemsByRunY.set(styleLookupKey(runDir, yIndex), {
+      styleKey,
+      yIndex,
+      label,
+    });
+  }
+
+  const gridRows: Record<string, unknown>[] = [];
+  for (const chunk of chunkArray(eligibleRunDirs, IN_QUERY_CHUNK_SIZE)) {
+    const rows = await fetchAllPaginated(async (from, to) => {
+      let query = supabase
+        .from("run_grid_items")
+        .select(GRID_SELECT_COLUMNS)
+        .in("run_dir", chunk);
+      if (visibility === "public") {
+        query = query.eq("category", "normal");
+      } else if (visibility === "auth_sfw") {
+        query = query.in("category", ["normal", "advance"]);
+      } else {
+        query = query.in("category", ["normal", "advance", "nsfw"]);
+      }
+      const res = await query
+        .order("run_dir", { ascending: true })
+        .order("y_index", { ascending: true })
+        .order("x_index", { ascending: true })
+        .order("batch_index", { ascending: true })
+        .range(from, to);
+      return { data: res.data, error: res.error };
+    });
+    gridRows.push(...rows);
+  }
+
+  const rawPool: BlindRawCellCandidate[] = [];
+  for (const row of gridRows) {
+    const runDir = row.run_dir;
+    if (typeof runDir !== "string") continue;
+    const runInfo = runs.get(runDir);
+    if (!runInfo) continue;
+    const yIndex = getNonNegativeInteger(row.y_index);
+    const xIndex = getNonNegativeInteger(row.x_index);
+    const batchIndex = getNonNegativeInteger(row.batch_index);
+    if (yIndex === null || xIndex === null || batchIndex === null) continue;
+
+    const styleItem = styleItemsByRunY.get(styleLookupKey(runDir, yIndex));
+    if (!styleItem) continue;
+
+    const rawCategory = row.category;
+    if (
+      rawCategory !== "normal" &&
+      rawCategory !== "advance" &&
+      rawCategory !== "nsfw"
+    ) {
+      continue;
+    }
+    const category: BlindImageCategory = rawCategory;
+
+    const xColumn = parseXColumn(
+      xIndex < runInfo.xColumns.length
+        ? runInfo.xColumns[xIndex]
+        : undefined,
+    );
+    const { subjectKey, subjectLabel } = normalizeSubjectKey(
+      xColumn,
+      xIndex,
+    );
+
+    rawPool.push({
+      run_dir: runDir,
+      model_name: runInfo.name,
+      style_key: styleItem.styleKey,
+      y_index: yIndex,
+      x_index: xIndex,
+      batch_index: batchIndex,
+      subject_key: subjectKey,
+      subject_label: subjectLabel,
+      category,
+      width: getNonNegativeInteger(row.width),
+      height: getNonNegativeInteger(row.height),
+      blurhash: getNonEmptyString(row.blurhash),
+      thumb_webp: buildVariantRef(row, "thumb_webp"),
+      thumb_avif: buildVariantRef(row, "thumb_avif"),
+      display_webp: buildVariantRef(row, "display_webp"),
+      display_avif: buildVariantRef(row, "display_avif"),
+    });
+  }
+
+  return {
+    pool: filterEligiblePool(rawPool, visibility),
+    runs,
+    styleItemsByRunY,
+  };
+}
+
+function collectPrivateVariantKeys(
+  candidate: BlindRawCellCandidate,
+): string[] {
+  const keys = new Set<string>();
+  const refs: Array<BlindImageVariantRef | null | undefined> = [
+    candidate.display_webp,
+    candidate.display_avif,
+    candidate.thumb_webp,
+    candidate.thumb_avif,
+  ];
+  for (const ref of refs) {
+    if (!ref) continue;
+    if (ref.bucket !== "private") continue;
+    if (!ref.key.startsWith("runs/")) continue;
+    keys.add(ref.key);
+  }
+  return [...keys].sort();
+}
+
+class BlindMediaUrlBuilder {
+  private readonly grants = new Map<string, string>();
+  private readonly proofCache = new Map<string, string | null>();
+
+  constructor(
+    private readonly visibility: BlindViewerVisibility,
+    private readonly nsfwEnabled: boolean,
+    private readonly runs: Map<string, BlindRunInfo>,
+  ) {}
+
+  private getGrant(runInfo: BlindRunInfo): string {
+    const cached = this.grants.get(runInfo.runDir);
+    if (cached) return cached;
+    const viewerVariant: ViewerVariant =
+      this.visibility === "auth_nsfw" ? "auth_nsfw" : "auth_sfw";
+    const expiresAt =
+      Math.floor(Date.now() / 1000) + GRANT_TTL_SECONDS;
+    const grant = createRunMediaGrant({
+      sub: `release:${runInfo.releaseId}:${viewerVariant}`,
+      run_dir: runInfo.runDir,
+      release_id: runInfo.releaseId,
+      viewer_variant: viewerVariant,
+      media_access_version: runInfo.mediaAccessVersion,
+      exp: expiresAt,
+    });
+    this.grants.set(runInfo.runDir, grant);
+    return grant;
+  }
+
+  private getAdvanceProof(
+    candidate: BlindRawCellCandidate,
+    runInfo: BlindRunInfo,
+  ): string | null {
+    const cacheKey = cellLookupKey(candidate);
+    if (this.proofCache.has(cacheKey)) {
+      return this.proofCache.get(cacheKey) ?? null;
+    }
+    const keys = collectPrivateVariantKeys(candidate);
+    let proof: string | null = null;
+    if (keys.length > 0) {
+      proof = createRunAdvanceKeyProof({
+        category: "advance",
+        run_dir: candidate.run_dir,
+        release_id: runInfo.releaseId,
+        keys,
+      });
+    }
+    this.proofCache.set(cacheKey, proof);
+    return proof;
+  }
+
+  buildUrl(
+    candidate: BlindRawCellCandidate,
+    ref: BlindImageVariantRef,
+  ): string {
+    if (ref.bucket === "public") {
+      return publicObjectUrl(ref.key);
+    }
+    const runInfo = this.runs.get(candidate.run_dir);
+    if (!runInfo) {
+      throw new Error("Missing run media context");
+    }
+    const grant = this.getGrant(runInfo);
+    const proof =
+      !this.nsfwEnabled && candidate.category === "advance"
+        ? this.getAdvanceProof(candidate, runInfo)
+        : null;
+    return privateObjectProxyUrl(ref.key, grant, { proof });
+  }
+}
+
+function buildRevealedSampleImage(
+  candidate: BlindRawCellCandidate,
+  visibility: BlindViewerVisibility,
+  urlBuilder: BlindMediaUrlBuilder,
+): BlindRevealedSampleImage | null {
+  const selected = selectVisibleImageVariants(candidate, visibility);
+  if (!selected) return null;
+  return {
+    stable_id: {
+      run_dir: candidate.run_dir,
+      y_index: candidate.y_index,
+      x_index: candidate.x_index,
+      batch_index: candidate.batch_index,
+      cache_key: selected.display.cache_key,
+    },
+    display_url: urlBuilder.buildUrl(candidate, selected.display),
+    thumb_url: selected.thumb
+      ? urlBuilder.buildUrl(candidate, selected.thumb)
+      : null,
+    width: candidate.width,
+    height: candidate.height,
+    blurhash: candidate.blurhash,
+    is_private: selected.isPrivate,
+  };
+}
+
+function unavailableSampleImage(
+  stableId: BlindRevealedSampleImage["stable_id"],
+): BlindRevealedSampleImage {
+  return {
+    stable_id: { ...stableId },
+    display_url: null,
+    thumb_url: null,
+    width: null,
+    height: null,
+    blurhash: null,
+    is_private: false,
+    unavailable: true,
+  };
+}
+
+export async function getBlindCatalog(
+  request: Request,
+): Promise<BlindCatalogResponse> {
+  const supabase = await createSupabaseAuthClient();
+  const viewer = await resolveViewerContext(supabase, request, false);
+  const data = await loadBlindSourceData(
+    supabase,
+    viewer.viewerVariant,
+    null,
+  );
+
+  const runsWithCandidates = new Set(
+    data.pool.map((candidate) => candidate.run_dir),
+  );
+  const models: BlindCatalogModel[] = [];
+  for (const runInfo of data.runs.values()) {
+    if (!runsWithCandidates.has(runInfo.runDir)) continue;
+    models.push({
+      run_dir: runInfo.runDir,
+      name: runInfo.name,
+      published_at: runInfo.publishedAt,
+    });
+  }
+  models.sort((a, b) => {
+    if (a.published_at && b.published_at) {
+      if (a.published_at !== b.published_at) {
+        return a.published_at < b.published_at ? 1 : -1;
+      }
+    } else if (a.published_at) {
+      return -1;
+    } else if (b.published_at) {
+      return 1;
+    }
+    return a.run_dir.localeCompare(b.run_dir);
+  });
+
+  return {
+    viewer_variant: viewer.viewerVariant,
+    is_authenticated: viewer.isAuthenticated,
+    global_show_nsfw: viewer.globalShowNsfw,
+    nsfw_enabled: viewer.nsfwEnabled,
+    models,
+    can_start: hasDrawableBlindGroup(data.pool, { mode: "free" }),
+  };
+}
+
+export async function drawBlindTestGroup(
+  request: Request,
+  body: BlindDrawRequest,
+): Promise<BlindDrawResponse> {
+  const supabase = await createSupabaseAuthClient();
+  const viewer = await resolveViewerContext(
+    supabase,
+    request,
+    body.exclude_nsfw_in_session === true,
+  );
+  const data = await loadBlindSourceData(
+    supabase,
+    viewer.viewerVariant,
+    null,
+  );
+
+  const selection = drawNextBlindGroup(data.pool, {
+    mode: body.mode ?? "free",
+    targetRunDir: body.target_run_dir ?? null,
+    shownImageKeys: body.shown_image_keys ?? [],
+    shownStyleKeys: body.shown_style_keys ?? [],
+    shownSubjectKeys: body.shown_subject_keys ?? [],
+    lastSubjectKey: body.last_subject_key ?? null,
+    modelAppearances: body.model_appearances ?? {},
+    groupIndex: body.group_index ?? 0,
+  });
+
+  if (selection.exhausted) {
+    return { exhausted: true, viewer_variant: viewer.viewerVariant };
+  }
+
+  const urlBuilder = new BlindMediaUrlBuilder(
+    viewer.viewerVariant,
+    viewer.nsfwEnabled,
+    data.runs,
+  );
+  const cards: BlindCandidateCard[] = [];
+  for (const item of selection.group.candidates) {
+    const candidate = item.candidate;
+    const selected = selectVisibleImageVariants(
+      candidate,
+      viewer.viewerVariant,
+    );
+    if (!selected) {
+      throw new Error("Selected candidate is not visible");
+    }
+    const card: BlindCandidateCard = {
+      slot_index: item.slot_index,
+      slot_id: item.slot_id,
+      subject_key: selection.group.subject_key,
+      combo_id: makeComboId(candidate.run_dir, candidate.style_key),
+      stable_id: {
+        run_dir: candidate.run_dir,
+        y_index: candidate.y_index,
+        x_index: candidate.x_index,
+        batch_index: candidate.batch_index,
+        cache_key: selected.display.cache_key,
+      },
+      image: {
+        display_url: urlBuilder.buildUrl(candidate, selected.display),
+        thumb_url: selected.thumb
+          ? urlBuilder.buildUrl(candidate, selected.thumb)
+          : null,
+        width: candidate.width,
+        height: candidate.height,
+        blurhash: candidate.blurhash,
+        is_private: selected.isPrivate,
+      },
+    };
+    if (!isBlindCandidateCard(card)) {
+      throw new Error("Invalid anonymous blind candidate");
+    }
+    cards.push(card);
+  }
+
+  return {
+    exhausted: false,
+    viewer_variant: viewer.viewerVariant,
+    group: {
+      group_index: selection.group.group_index,
+      subject_key: selection.group.subject_key,
+      candidates: cards,
+    },
+  };
+}
+
+function buildSubjectLabelMap(
+  data: BlindSourceData,
+): Map<string, BlindSubjectLabel> {
+  const labels = new Map<string, BlindSubjectLabel>();
+  for (const runInfo of data.runs.values()) {
+    for (let xIndex = 0; xIndex < runInfo.xColumns.length; xIndex += 1) {
+      const { subjectKey, subjectLabel } = normalizeSubjectKey(
+        parseXColumn(runInfo.xColumns[xIndex]),
+        xIndex,
+      );
+      if (subjectLabel && !labels.has(subjectKey)) {
+        labels.set(subjectKey, subjectLabel);
+      }
+    }
+  }
+  for (const candidate of data.pool) {
+    if (candidate.subject_label && !labels.has(candidate.subject_key)) {
+      labels.set(candidate.subject_key, candidate.subject_label);
+    }
+  }
+  return labels;
+}
+
+export async function revealBlindTestCombos(
+  request: Request,
+  body: BlindRevealRequest,
+): Promise<BlindRevealResponse> {
+  const supabase = await createSupabaseAuthClient();
+  const viewer = await resolveViewerContext(
+    supabase,
+    request,
+    body.exclude_nsfw_in_session === true,
+  );
+  if (body.combos.length === 0) {
+    return { viewer_variant: viewer.viewerVariant, results: [] };
+  }
+
+  const scopeRunDirs = [
+    ...new Set(body.combos.map((combo) => combo.run_dir)),
+  ];
+  const data = await loadBlindSourceData(
+    supabase,
+    viewer.viewerVariant,
+    scopeRunDirs,
+  );
+
+  const urlBuilder = new BlindMediaUrlBuilder(
+    viewer.viewerVariant,
+    viewer.nsfwEnabled,
+    data.runs,
+  );
+  const subjectLabelMap = buildSubjectLabelMap(data);
+  const candidatesByCell = new Map<string, BlindRawCellCandidate>();
+  const candidatesByRunY = new Map<string, BlindRawCellCandidate[]>();
+  for (const candidate of data.pool) {
+    candidatesByCell.set(cellLookupKey(candidate), candidate);
+    const key = styleLookupKey(candidate.run_dir, candidate.y_index);
+    const list = candidatesByRunY.get(key);
+    if (list) {
+      list.push(candidate);
+    } else {
+      candidatesByRunY.set(key, [candidate]);
+    }
+  }
+  for (const list of candidatesByRunY.values()) {
+    list.sort(
+      (a, b) =>
+        a.x_index - b.x_index || a.batch_index - b.batch_index,
+    );
+  }
+
+  const results: BlindRevealedCombo[] = [];
+  for (const combo of body.combos) {
+    const runInfo = data.runs.get(combo.run_dir);
+    const styleItem = data.styleItemsByRunY.get(
+      styleLookupKey(combo.run_dir, combo.y_index),
+    );
+    const artistLabel =
+      styleItem && styleItem.styleKey === combo.style_key
+        ? styleItem.label
+        : "";
+    const pickedImages: BlindRevealedSampleImage[] = [];
+    const sampleImages: BlindRevealedSampleImage[] = [];
+    const sampleImageKeys = new Set<string>();
+
+    for (const pickedStableId of combo.picked_images) {
+      const candidate = candidatesByCell.get(
+        cellLookupKey(pickedStableId),
+      );
+      const selected =
+        candidate && runInfo
+          ? selectVisibleImageVariants(
+              candidate,
+              viewer.viewerVariant,
+            )
+          : null;
+      if (
+        !runInfo ||
+        !candidate ||
+        !selected ||
+        pickedStableId.run_dir !== combo.run_dir ||
+        pickedStableId.y_index !== combo.y_index ||
+        candidate.run_dir !== combo.run_dir ||
+        candidate.y_index !== combo.y_index ||
+        candidate.style_key !== combo.style_key ||
+        selected.display.cache_key !== pickedStableId.cache_key
+      ) {
+        pickedImages.push(unavailableSampleImage(pickedStableId));
+        continue;
+      }
+      const sample = buildRevealedSampleImage(
+        candidate,
+        viewer.viewerVariant,
+        urlBuilder,
+      );
+      if (!sample) {
+        pickedImages.push(unavailableSampleImage(pickedStableId));
+        continue;
+      }
+      pickedImages.push(sample);
+      const sampleKey = serializeStableImageId(sample.stable_id);
+      if (sampleImages.length < 3 && !sampleImageKeys.has(sampleKey)) {
+        sampleImageKeys.add(sampleKey);
+        sampleImages.push(sample);
+      }
+    }
+
+    const comboPool =
+      candidatesByRunY.get(
+        styleLookupKey(combo.run_dir, combo.y_index),
+      ) ?? [];
+    for (const candidate of comboPool) {
+      if (sampleImages.length >= 3) break;
+      if (candidate.style_key !== combo.style_key) continue;
+      const sample = buildRevealedSampleImage(
+        candidate,
+        viewer.viewerVariant,
+        urlBuilder,
+      );
+      if (!sample) continue;
+      const sampleKey = serializeStableImageId(sample.stable_id);
+      if (sampleImageKeys.has(sampleKey)) continue;
+      sampleImageKeys.add(sampleKey);
+      sampleImages.push(sample);
+    }
+
+    results.push({
+      combo_id: combo.combo_id,
+      run_dir: combo.run_dir,
+      model_name: runInfo?.name ?? "",
+      style_key: combo.style_key,
+      y_index: combo.y_index,
+      artist_label: artistLabel,
+      y_prompt_parts: null,
+      selected_subject_count: combo.selected_subject_count,
+      selected_subject_labels: combo.selected_subject_keys.map(
+        (subjectKey) =>
+          subjectLabelMap.get(subjectKey) ?? { zh: null, en: null },
+      ),
+      selected_count: combo.selected_count,
+      shown_count: combo.shown_count,
+      selection_rate: combo.selection_rate,
+      picked_images: pickedImages,
+      sample_images: sampleImages,
+    });
+  }
+
+  return { viewer_variant: viewer.viewerVariant, results };
+}
