@@ -222,6 +222,21 @@ export function BlindTestResults({
         </Button>
       </header>
 
+      <div
+        data-testid="blind-test-session-ended"
+        className="flex flex-col gap-2 border border-border/60 bg-muted/10 px-4 py-3"
+      >
+        <Badge
+          variant="outline"
+          className="font-mono text-[10px] uppercase tracking-wider"
+        >
+          {t("resultsEndedBadge")}
+        </Badge>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {t("resultsEndedNote")}
+        </p>
+      </div>
+
       {results.length === 0 ? (
         <Empty
           data-testid="blind-test-results-empty"

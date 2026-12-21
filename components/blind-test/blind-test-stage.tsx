@@ -144,10 +144,10 @@ export function BlindTestStage({
               size="lg"
               className="min-h-11 px-6"
               data-testid="blind-test-reveal-btn"
-              disabled={isRevealing}
+              disabled={isRevealing || isDrawing}
               onClick={onReveal}
             >
-              {isRevealing ? t("revealingButton") : t("revealNowButton")}
+              {t("viewAnonymousSummaryButton")}
             </Button>
           </div>
           {errorMessage ? (
@@ -289,7 +289,7 @@ export function BlindTestStage({
             disabled={isRevealing || isDrawing}
             onClick={onReveal}
           >
-            {isRevealing ? t("revealingButton") : t("revealNowButton")}
+            {t("viewResultsEarlyButton")}
           </Button>
         </div>
       </div>

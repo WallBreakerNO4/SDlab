@@ -433,10 +433,23 @@ test("游客完成多组盲测并在揭晓前零来源泄漏", async ({ page }) 
 
   await page.getByTestId("blind-test-reveal-btn").click();
 
+  // 先进入匿名摘要，确认匿名统计后再正式揭晓
+  await expect(page.getByTestId("blind-test-summary")).toBeVisible();
+  await expect(page.getByTestId("blind-test-summary-viewed")).toHaveText("12");
+  await expect(page.getByTestId("blind-test-summary-selected")).toHaveText(
+    "4",
+  );
+  await expect(page.getByTestId("blind-test-summary-repeated")).toHaveText(
+    "2",
+  );
+  await expectNoSourceLeak(page);
+  await page.getByTestId("blind-test-summary-reveal-btn").click();
+
   // 结果页：多个「画师串 + 具体评测模型」组合，不强制唯一冠军
   await expect(
     page.getByRole("heading", { name: "本局盲测结果" }),
   ).toBeVisible();
+  await expect(page.getByTestId("blind-test-session-ended")).toBeVisible();
   await expect(
     page.getByText("共完成 3 组挑选，找到 4 个偏好的画师串与模型组合。"),
   ).toBeVisible();
@@ -524,14 +537,29 @@ test("零选中揭晓呈现零结果空状态并允许再测一局", async ({ pa
   );
   await expectNoSourceLeak(page);
 
-  // 当前组不提交也不选择，直接揭晓本局结果
+  // 当前组不提交也不选择，先查看匿名摘要
   await page.getByTestId("blind-test-reveal-btn").click();
+  await expect(page.getByTestId("blind-test-summary")).toBeVisible();
+  await expect(page.getByTestId("blind-test-summary-viewed")).toHaveText("4");
+  await expect(page.getByTestId("blind-test-summary-selected")).toHaveText(
+    "0",
+  );
+  await expect(page.getByTestId("blind-test-summary-repeated")).toHaveText(
+    "0",
+  );
+  await expect(
+    page.getByTestId("blind-test-summary-reveal-btn"),
+  ).toHaveCount(0);
+  await expectNoSourceLeak(page);
+  await page.getByTestId("blind-test-summary-reveal-empty-btn").click();
+
   await expect(
     page.getByRole("heading", { name: "本局盲测结果" }),
   ).toBeVisible();
   await expect(
     page.getByText("共完成 1 组挑选，找到 0 个偏好的画师串与模型组合。"),
   ).toBeVisible();
+  await expect(page.getByTestId("blind-test-session-ended")).toBeVisible();
 
   const emptyState = page.getByTestId("blind-test-results-empty");
   await expect(emptyState).toBeVisible();

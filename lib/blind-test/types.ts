@@ -3,6 +3,24 @@ import { isStyleKey } from "../style-favorites";
 
 export type BlindTestMode = "free" | "model";
 
+export type BlindSessionStatus = "picking" | "revealed";
+
+export type BlindSummaryReason = "invite" | "manual" | "exhausted";
+
+export interface BlindInviteConfig {
+  initial_invite_groups: number;
+  subsequent_invite_interval: number;
+}
+
+export interface BlindAnonymousSummary {
+  viewed_images_count: number;
+  selected_combo_count: number;
+  repeated_combo_count: number;
+  completed_groups_count: number;
+  effective_groups_count: number;
+  has_selections: boolean;
+}
+
 export type BlindViewerVisibility = "public" | "auth_sfw" | "auth_nsfw";
 
 export type BlindImageCategory = "normal" | "advance" | "nsfw";
@@ -126,6 +144,8 @@ export interface BlindPickingFlowState {
   is_editing_previous: boolean;
   stashed_next_group: BlindGroup | null;
   stashed_exhausted: boolean;
+  status: BlindSessionStatus;
+  handled_invite_milestones: number[];
 }
 
 export interface BlindCatalogModel {
@@ -243,8 +263,39 @@ const CANDIDATE_IMAGE_ALLOWED_KEYS = new Set([
   "is_private",
 ]);
 
+const ANONYMOUS_SUMMARY_ALLOWED_KEYS = new Set([
+  "viewed_images_count",
+  "selected_combo_count",
+  "repeated_combo_count",
+  "completed_groups_count",
+  "effective_groups_count",
+  "has_selections",
+]);
+
 export function serializeStableImageId(id: StableImageId): string {
   return `${id.run_dir}:${id.y_index}:${id.x_index}:${id.batch_index}:${id.cache_key}`;
+}
+
+/** 校验匿名摘要白名单结构：任何来源识别字段或未知字段都视为泄漏。 */
+export function isBlindAnonymousSummary(
+  value: unknown,
+): value is BlindAnonymousSummary {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+  if (
+    keys.length !== ANONYMOUS_SUMMARY_ALLOWED_KEYS.size ||
+    keys.some((key) => !ANONYMOUS_SUMMARY_ALLOWED_KEYS.has(key))
+  ) {
+    return false;
+  }
+  return (
+    isNonNegativeInteger(value.viewed_images_count) &&
+    isNonNegativeInteger(value.selected_combo_count) &&
+    isNonNegativeInteger(value.repeated_combo_count) &&
+    isNonNegativeInteger(value.completed_groups_count) &&
+    isNonNegativeInteger(value.effective_groups_count) &&
+    typeof value.has_selections === "boolean"
+  );
 }
 
 export function isStableImageId(value: unknown): value is StableImageId {

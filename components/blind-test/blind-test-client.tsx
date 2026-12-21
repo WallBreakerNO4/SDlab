@@ -9,8 +9,11 @@ import {
   applyExhaustedDraw,
   canRollbackPreviousGroup,
   commitCurrentGroup,
+  computeBlindAnonymousSummary,
   countEffectiveSubmissions,
   createInitialPickingFlow,
+  isBlindFlowRevealed,
+  lockBlindFlowAsRevealed,
   rollbackToPreviousGroup,
   togglePickingSlot,
 } from "@/lib/blind-test/session";
@@ -29,6 +32,7 @@ import {
   type BlindRevealResponse,
   type BlindSessionState,
   type BlindSubjectLabel,
+  type BlindSummaryReason,
   type BlindViewerVisibility,
   type BlindYPromptParts,
 } from "@/lib/blind-test/types";
@@ -36,8 +40,9 @@ import {
 import { BlindTestResults } from "./blind-test-results";
 import { BlindTestStage } from "./blind-test-stage";
 import { BlindTestStart } from "./blind-test-start";
+import { BlindTestSummary } from "./blind-test-summary";
 
-type BlindTestPhase = "start" | "picking" | "results";
+type BlindTestPhase = "start" | "picking" | "summary" | "results";
 type CatalogStatus = "loading" | "ready" | "error";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -194,6 +199,8 @@ export function BlindTestClient() {
   const t = useTranslations("blindTest");
 
   const [phase, setPhase] = useState<BlindTestPhase>("start");
+  const [summaryReason, setSummaryReason] =
+    useState<BlindSummaryReason>("manual");
   const [flow, setFlow] = useState(() => createInitialPickingFlow("free"));
   const [results, setResults] = useState<BlindRevealedCombo[]>([]);
   const [completedGroups, setCompletedGroups] = useState(0);
@@ -281,6 +288,7 @@ export function BlindTestClient() {
     setFlow(freshFlow);
     setResults([]);
     setCompletedGroups(0);
+    setSummaryReason("manual");
 
     const draw = await requestDraw(freshFlow.session, 0);
     if (!draw) {
@@ -299,12 +307,19 @@ export function BlindTestClient() {
   }
 
   function handleToggleSlot(slotIndex: number) {
-    if (isDrawing || isRevealing) return;
+    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
     setFlow((current) => togglePickingSlot(current, slotIndex));
   }
 
   async function handleSubmitGroup(action: BlindGroupSubmissionAction) {
-    if (!flow.current_group || isDrawing || isRevealing) return;
+    if (
+      isBlindFlowRevealed(flow) ||
+      !flow.current_group ||
+      isDrawing ||
+      isRevealing
+    ) {
+      return;
+    }
 
     const commit = commitCurrentGroup(flow, action);
     if (!commit.needsDraw) {
@@ -321,7 +336,27 @@ export function BlindTestClient() {
       commit.nextGroupIndex,
     );
     if (!draw) {
-      setErrorMessage(t("drawError"));
+      if (commit.shouldTriggerInvite) {
+        setFlow(commit.nextFlow);
+        setSummaryReason("invite");
+        setErrorMessage(t("drawError"));
+        setPhase("summary");
+      } else {
+        setErrorMessage(t("drawError"));
+      }
+      setIsDrawing(false);
+      return;
+    }
+
+    if (commit.shouldTriggerInvite) {
+      if (draw.exhausted) {
+        setFlow(applyExhaustedDraw(commit.nextFlow));
+        setSummaryReason("exhausted");
+      } else {
+        setFlow(applyDrawnGroup(commit.nextFlow, draw.group));
+        setSummaryReason("invite");
+      }
+      setPhase("summary");
       setIsDrawing(false);
       return;
     }
@@ -335,13 +370,70 @@ export function BlindTestClient() {
   }
 
   function handleRollback() {
-    if (isDrawing || isRevealing) return;
+    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
     setErrorMessage(null);
     setFlow((current) => rollbackToPreviousGroup(current));
   }
 
-  async function handleReveal() {
-    if (isRevealing || isDrawing) return;
+  function handleOpenSummary() {
+    if (
+      isBlindFlowRevealed(flow) ||
+      isDrawing ||
+      isRevealing
+    ) {
+      return;
+    }
+    setErrorMessage(null);
+    setSummaryReason(flow.exhausted ? "exhausted" : "manual");
+    setPhase("summary");
+  }
+
+  async function handleContinueFromSummary() {
+    if (
+      isBlindFlowRevealed(flow) ||
+      flow.exhausted ||
+      isDrawing ||
+      isRevealing
+    ) {
+      return;
+    }
+    setErrorMessage(null);
+
+    if (flow.current_group) {
+      setPhase("picking");
+      return;
+    }
+
+    setIsDrawing(true);
+    const draw = await requestDraw(
+      flow.session,
+      flow.session.submissions.length,
+    );
+    if (!draw) {
+      setErrorMessage(t("drawError"));
+      setIsDrawing(false);
+      return;
+    }
+
+    if (draw.exhausted) {
+      setFlow((current) => applyExhaustedDraw(current));
+      setSummaryReason("exhausted");
+    } else {
+      setFlow((current) => applyDrawnGroup(current, draw.group));
+      setPhase("picking");
+    }
+    setIsDrawing(false);
+  }
+
+  async function handleConfirmReveal() {
+    if (
+      phase !== "summary" ||
+      isBlindFlowRevealed(flow) ||
+      isRevealing ||
+      isDrawing
+    ) {
+      return;
+    }
     setIsRevealing(true);
     setErrorMessage(null);
 
@@ -364,6 +456,7 @@ export function BlindTestClient() {
       if (!parsed) throw new Error("reveal_invalid_payload");
       setResults(parsed.results);
       setCompletedGroups(groupsSubmitted);
+      setFlow((current) => lockBlindFlowAsRevealed(current));
       setPhase("results");
     } catch {
       setErrorMessage(t("revealError"));
@@ -374,6 +467,7 @@ export function BlindTestClient() {
 
   function handleRestart() {
     setPhase("start");
+    setSummaryReason("manual");
     setFlow(createInitialPickingFlow("free"));
     setResults([]);
     setCompletedGroups(0);
@@ -384,6 +478,8 @@ export function BlindTestClient() {
 
   const canStart =
     catalogStatus === "ready" && catalog !== null && catalog.can_start;
+  const summary = computeBlindAnonymousSummary(flow.session.submissions);
+  const isRevealed = isBlindFlowRevealed(flow);
 
   return (
     <main
@@ -414,7 +510,19 @@ export function BlindTestClient() {
             onToggleSlot={handleToggleSlot}
             onSubmit={handleSubmitGroup}
             onRollback={handleRollback}
-            onReveal={handleReveal}
+            onReveal={handleOpenSummary}
+          />
+        ) : null}
+        {phase === "summary" ? (
+          <BlindTestSummary
+            summary={summary}
+            reason={summaryReason}
+            canContinue={!flow.exhausted && !isRevealed}
+            isRevealing={isRevealing}
+            errorMessage={errorMessage}
+            onContinue={handleContinueFromSummary}
+            onConfirmReveal={handleConfirmReveal}
+            onRestart={handleRestart}
           />
         ) : null}
         {phase === "results" ? (

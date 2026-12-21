@@ -474,11 +474,25 @@ test("连续挑选混合都不喜欢、跳过与回退改选后揭晓偏好不�
     expect(call.body.mode).toBe("free");
   }
 
-  // 揭晓结果
+  // 先进入匿名摘要，确认匿名统计且未发起正式揭晓请求
   await page.getByTestId("blind-test-reveal-btn").click();
+  await expect(page.getByTestId("blind-test-summary")).toBeVisible();
+  await expect(page.getByTestId("blind-test-summary-viewed")).toHaveText("16");
+  await expect(page.getByTestId("blind-test-summary-selected")).toHaveText(
+    "2",
+  );
+  await expect(page.getByTestId("blind-test-summary-repeated")).toHaveText(
+    "1",
+  );
+  await expectNoSourceLeak(page);
+  expect(controls.revealCalls).toHaveLength(0);
+
+  // 正式揭晓结果
+  await page.getByTestId("blind-test-summary-reveal-btn").click();
   await expect(
     page.getByRole("heading", { name: "本局盲测结果" }),
   ).toBeVisible();
+  await expect(page.getByTestId("blind-test-session-ended")).toBeVisible();
   await expect(
     page.getByText("共完成 3 组挑选，找到 2 个偏好的画师串与模型组合。"),
   ).toBeVisible();

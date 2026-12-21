@@ -1,9 +1,11 @@
 import {
   parseComboId,
   serializeStableImageId,
+  type BlindAnonymousSummary,
   type BlindGroup,
   type BlindGroupSubmission,
   type BlindGroupSubmissionAction,
+  type BlindInviteConfig,
   type BlindPickingFlowState,
   type BlindRankedCombo,
   type BlindSessionState,
@@ -233,6 +235,136 @@ export function createInitialPickingFlow(
     is_editing_previous: false,
     stashed_next_group: null,
     stashed_exhausted: false,
+    status: "picking",
+    handled_invite_milestones: [],
+  };
+}
+
+export const DEFAULT_BLIND_INVITE_CONFIG: Readonly<BlindInviteConfig> = {
+  initial_invite_groups: 10,
+  subsequent_invite_interval: 5,
+};
+
+function normalizePositiveInviteNumber(
+  value: unknown,
+  fallback: number,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.floor(value));
+}
+
+export function normalizeBlindInviteConfig(
+  config?: Partial<BlindInviteConfig>,
+): BlindInviteConfig {
+  return {
+    initial_invite_groups: normalizePositiveInviteNumber(
+      config?.initial_invite_groups,
+      DEFAULT_BLIND_INVITE_CONFIG.initial_invite_groups,
+    ),
+    subsequent_invite_interval: normalizePositiveInviteNumber(
+      config?.subsequent_invite_interval,
+      DEFAULT_BLIND_INVITE_CONFIG.subsequent_invite_interval,
+    ),
+  };
+}
+
+export function isBlindInviteMilestone(
+  completedGroups: number,
+  config?: Partial<BlindInviteConfig>,
+): boolean {
+  if (!Number.isInteger(completedGroups) || completedGroups < 1) return false;
+  const normalized = normalizeBlindInviteConfig(config);
+  if (completedGroups < normalized.initial_invite_groups) return false;
+  return (
+    (completedGroups - normalized.initial_invite_groups) %
+      normalized.subsequent_invite_interval ===
+    0
+  );
+}
+
+export function getNextBlindInviteMilestone(
+  completedGroups: number,
+  config?: Partial<BlindInviteConfig>,
+): number {
+  const normalized = normalizeBlindInviteConfig(config);
+  if (
+    !Number.isFinite(completedGroups) ||
+    completedGroups < normalized.initial_invite_groups
+  ) {
+    return normalized.initial_invite_groups;
+  }
+  const steps =
+    Math.floor(
+      (completedGroups - normalized.initial_invite_groups) /
+        normalized.subsequent_invite_interval,
+    ) + 1;
+  return (
+    normalized.initial_invite_groups +
+    steps * normalized.subsequent_invite_interval
+  );
+}
+
+export function shouldTriggerBlindInvite(
+  flow: BlindPickingFlowState,
+  options?: {
+    isRollbackEdit?: boolean;
+    inviteConfig?: Partial<BlindInviteConfig>;
+  },
+): { shouldInvite: boolean; milestone: number | null } {
+  if (flow.status === "revealed") {
+    return { shouldInvite: false, milestone: null };
+  }
+  if (options?.isRollbackEdit === true) {
+    return { shouldInvite: false, milestone: null };
+  }
+  const completed = flow.session.submissions.length;
+  if (
+    isBlindInviteMilestone(completed, options?.inviteConfig) &&
+    !flow.handled_invite_milestones.includes(completed)
+  ) {
+    return { shouldInvite: true, milestone: completed };
+  }
+  return { shouldInvite: false, milestone: null };
+}
+
+export function isBlindFlowRevealed(flow: BlindPickingFlowState): boolean {
+  return flow.status === "revealed";
+}
+
+export function lockBlindFlowAsRevealed(
+  flow: BlindPickingFlowState,
+): BlindPickingFlowState {
+  return {
+    ...flow,
+    status: "revealed",
+    current_group: null,
+    selected_slots: [],
+    last_submitted_group: null,
+    is_editing_previous: false,
+    stashed_next_group: null,
+    stashed_exhausted: false,
+  };
+}
+
+export function computeBlindAnonymousSummary(
+  submissions: BlindGroupSubmission[],
+): BlindAnonymousSummary {
+  const viewedImageKeys = new Set<string>();
+  for (const submission of submissions) {
+    for (const candidate of submission.candidates) {
+      viewedImageKeys.add(serializeStableImageId(candidate.stable_id));
+    }
+  }
+  const ranked = aggregateBlindResults(submissions);
+  return {
+    viewed_images_count: viewedImageKeys.size,
+    selected_combo_count: ranked.length,
+    repeated_combo_count: ranked.filter(
+      (combo) => combo.selected_subject_count >= 2,
+    ).length,
+    completed_groups_count: submissions.length,
+    effective_groups_count: countEffectiveSubmissions(submissions),
+    has_selections: ranked.length > 0,
   };
 }
 
@@ -240,6 +372,7 @@ export function applyDrawnGroup(
   flow: BlindPickingFlowState,
   group: BlindGroup,
 ): BlindPickingFlowState {
+  if (isBlindFlowRevealed(flow)) return flow;
   return {
     ...flow,
     current_group: group,
@@ -251,6 +384,7 @@ export function applyDrawnGroup(
 export function applyExhaustedDraw(
   flow: BlindPickingFlowState,
 ): BlindPickingFlowState {
+  if (isBlindFlowRevealed(flow)) return flow;
   return {
     ...flow,
     current_group: null,
@@ -263,6 +397,7 @@ export function togglePickingSlot(
   flow: BlindPickingFlowState,
   slotIndex: number,
 ): BlindPickingFlowState {
+  if (isBlindFlowRevealed(flow)) return flow;
   return {
     ...flow,
     selected_slots: toggleSlotSelection(flow.selected_slots, slotIndex),
@@ -272,6 +407,7 @@ export function togglePickingSlot(
 export function canRollbackPreviousGroup(
   flow: BlindPickingFlowState,
 ): boolean {
+  if (isBlindFlowRevealed(flow)) return false;
   return (
     flow.session.submissions.length > 0 &&
     flow.last_submitted_group !== null &&
@@ -282,6 +418,7 @@ export function canRollbackPreviousGroup(
 export function rollbackToPreviousGroup(
   flow: BlindPickingFlowState,
 ): BlindPickingFlowState {
+  if (isBlindFlowRevealed(flow)) return flow;
   if (!canRollbackPreviousGroup(flow)) return flow;
   const previousGroup = flow.last_submitted_group;
   const lastSubmission =
@@ -302,23 +439,53 @@ export function rollbackToPreviousGroup(
   };
 }
 
+export interface CommitBlindGroupOptions {
+  inviteConfig?: Partial<BlindInviteConfig>;
+}
+
 export interface CommitBlindGroupResult {
   nextFlow: BlindPickingFlowState;
   needsDraw: boolean;
   nextGroupIndex: number;
+  shouldTriggerInvite: boolean;
+  inviteMilestone: number | null;
+}
+
+function rejectCommit(
+  flow: BlindPickingFlowState,
+): CommitBlindGroupResult {
+  return {
+    nextFlow: flow,
+    needsDraw: false,
+    nextGroupIndex: flow.session.submissions.length,
+    shouldTriggerInvite: false,
+    inviteMilestone: null,
+  };
+}
+
+function noInviteResult(
+  nextFlow: BlindPickingFlowState,
+  needsDraw: boolean,
+  nextGroupIndex: number,
+): CommitBlindGroupResult {
+  return {
+    nextFlow,
+    needsDraw,
+    nextGroupIndex,
+    shouldTriggerInvite: false,
+    inviteMilestone: null,
+  };
 }
 
 export function commitCurrentGroup(
   flow: BlindPickingFlowState,
   action: BlindGroupSubmissionAction,
+  options?: CommitBlindGroupOptions,
 ): CommitBlindGroupResult {
+  if (isBlindFlowRevealed(flow)) return rejectCommit(flow);
   const currentGroup = flow.current_group;
   if (!currentGroup) {
-    return {
-      nextFlow: flow,
-      needsDraw: false,
-      nextGroupIndex: flow.session.submissions.length,
-    };
+    return rejectCommit(flow);
   }
 
   const isSkip = action === "skip";
@@ -334,30 +501,50 @@ export function commitCurrentGroup(
       flow.selected_slots,
       submissionOptions,
     );
+    const candidateNextFlow: BlindPickingFlowState = {
+      ...flow,
+      session: nextSession,
+      current_group: null,
+      selected_slots: [],
+      exhausted: false,
+      last_submitted_group: currentGroup,
+      is_editing_previous: false,
+      stashed_next_group: null,
+      stashed_exhausted: false,
+    };
+    const invite = shouldTriggerBlindInvite(candidateNextFlow, {
+      isRollbackEdit: false,
+      inviteConfig: options?.inviteConfig,
+    });
+    if (!invite.shouldInvite || invite.milestone === null) {
+      return noInviteResult(
+        candidateNextFlow,
+        true,
+        nextSession.submissions.length,
+      );
+    }
+    const handledMilestones = candidateNextFlow.handled_invite_milestones.includes(
+      invite.milestone,
+    )
+      ? [...candidateNextFlow.handled_invite_milestones]
+      : [...candidateNextFlow.handled_invite_milestones, invite.milestone].sort(
+          (a, b) => a - b,
+        );
     return {
       nextFlow: {
-        ...flow,
-        session: nextSession,
-        current_group: null,
-        selected_slots: [],
-        exhausted: false,
-        last_submitted_group: currentGroup,
-        is_editing_previous: false,
-        stashed_next_group: null,
-        stashed_exhausted: false,
+        ...candidateNextFlow,
+        handled_invite_milestones: handledMilestones,
       },
       needsDraw: true,
       nextGroupIndex: nextSession.submissions.length,
+      shouldTriggerInvite: true,
+      inviteMilestone: invite.milestone,
     };
   }
 
   const submissions = flow.session.submissions;
   if (submissions.length === 0) {
-    return {
-      nextFlow: flow,
-      needsDraw: false,
-      nextGroupIndex: 0,
-    };
+    return rejectCommit(flow);
   }
 
   const withoutLast: BlindSessionState = {
@@ -383,44 +570,44 @@ export function commitCurrentGroup(
   };
 
   if (flow.stashed_next_group !== null) {
-    return {
-      nextFlow: {
+    return noInviteResult(
+      {
         ...baseNextFlow,
         current_group: flow.stashed_next_group,
         exhausted: false,
         stashed_next_group: null,
         stashed_exhausted: false,
       },
-      needsDraw: false,
-      nextGroupIndex: nextSession.submissions.length,
-    };
+      false,
+      nextSession.submissions.length,
+    );
   }
 
   if (flow.stashed_exhausted === true) {
-    return {
-      nextFlow: {
+    return noInviteResult(
+      {
         ...baseNextFlow,
         current_group: null,
         exhausted: true,
         stashed_next_group: null,
         stashed_exhausted: false,
       },
-      needsDraw: false,
-      nextGroupIndex: nextSession.submissions.length,
-    };
+      false,
+      nextSession.submissions.length,
+    );
   }
 
-  return {
-    nextFlow: {
+  return noInviteResult(
+    {
       ...baseNextFlow,
       current_group: null,
       exhausted: false,
       stashed_next_group: null,
       stashed_exhausted: false,
     },
-    needsDraw: true,
-    nextGroupIndex: nextSession.submissions.length,
-  };
+    true,
+    nextSession.submissions.length,
+  );
 }
 
 type ComboAccumulator = {
