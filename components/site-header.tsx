@@ -137,6 +137,13 @@ export function SiteHeader() {
               >
                 {t("promptCodex")}
               </Link>
+              <Link
+                href="/blind-test"
+                data-testid="desktop-nav-blind-test"
+                className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded-sm text-xs transition-colors focus-visible:outline-none focus-visible:ring-2"
+              >
+                {t("blindTest")}
+              </Link>
               {user ? (
                 <Link
                   href="/favorites"
