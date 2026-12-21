@@ -226,6 +226,44 @@ async function installBlindTestMocks(page: Page): Promise<MockControls> {
     });
   });
 
+  await page.route("**/api/blind-test/resolve", async (route) => {
+    const body = (route.request().postDataJSON() ?? {}) as Record<
+      string,
+      unknown
+    >;
+    const images = Array.isArray(body.images)
+      ? (body.images as StableIdInput[])
+      : [];
+    const items = images.map((raw) => {
+      const stableId = {
+        run_dir: raw.run_dir,
+        y_index: raw.y_index,
+        x_index: raw.x_index,
+        batch_index: raw.batch_index,
+        cache_key: raw.cache_key,
+      };
+      const slotMatch = /-s(\d+)$/.exec(stableId.cache_key);
+      const slotIndex = slotMatch ? slotMatch[1] : "0";
+      return {
+        status: "available",
+        stable_id: stableId,
+        image: {
+          display_url: `/mock-blind-assets/resolved-${stableId.x_index}-${slotIndex}.svg`,
+          thumb_url: null,
+          width: 600,
+          height: 800,
+          blurhash: null,
+          is_private: false,
+        },
+      };
+    });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ viewer_variant: "public", items }),
+    });
+  });
+
   await page.route("**/api/blind-test/reveal", async (route) => {
     const body = (route.request().postDataJSON() ?? {}) as Record<
       string,

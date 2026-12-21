@@ -539,6 +539,20 @@
     "resultCopySuccess": "Copied to clipboard",
     "resultCopyFailed": "Copy failed. Please copy manually.",
     "resultExtraSamplesExpand": "Show {count} more samples",
-    "resultExtraSamplesCollapse": "Hide {count} more samples"
+    "resultExtraSamplesCollapse": "Hide {count} more samples",
+    "resultPickedImageUnavailableReason": "This picked image is hidden by current permissions or content preferences, or the asset is no longer available. It won't be replaced with another sample.",
+    "resumeInProgressTitle": "You have an unfinished blind test",
+    "resumeInProgressMeta": "Completed {count} groups. Pick up where you left off.",
+    "resumeInProgressButton": "Resume session",
+    "deleteInProgressButton": "Delete progress",
+    "resumeRevealedTitle": "Last revealed result",
+    "resumeRevealedMeta": "Completed {groups} groups and found {count} preferred combinations.",
+    "viewLastRevealedButton": "View last revealed",
+    "deleteRevealedButton": "Delete result",
+    "localOnlyNote": "Blind test progress and your last revealed result are stored only in this browser and don't sync across devices.",
+    "storageUnavailableNotice": "This browser can't save local progress. This session is a one-time experience — progress and results won't be kept after you refresh or close the page.",
+    "resumingButton": "Resuming…",
+    "resumeError": "Couldn't restore your last session. Please try again.",
+    "resumeRedrawnNotice": "Some unsubmitted candidate images are no longer visible, so a new group was drawn based on your current permissions."
   }
 }

@@ -25,7 +25,9 @@ import {
 } from "./sampler";
 import {
   isBlindCandidateCard,
+  isBlindResolvedImageItem,
   makeComboId,
+  resolveBlindResolvedImageItem,
   type BlindCandidateCard,
   type BlindCatalogResponse,
   type BlindDrawRequest,
@@ -37,6 +39,9 @@ import {
   type BlindRevealResponse,
   type BlindRevealedCombo,
   type BlindRevealedSampleImage,
+  type BlindResolveRequest,
+  type BlindResolveResponse,
+  type BlindResolvedImageItem,
   type BlindSubjectLabel,
   type BlindViewerVisibility,
   type BlindYPromptParts,
@@ -797,6 +802,65 @@ async function loadRunYPromptPartsByRun(
     return result;
   }
   return result;
+}
+
+export async function resolveBlindTestImages(
+  request: Request,
+  body: BlindResolveRequest,
+): Promise<BlindResolveResponse> {
+  const supabase = await createSupabaseAuthClient();
+  const viewer = await resolveViewerContext(
+    supabase,
+    request,
+    body.exclude_nsfw_in_session === true,
+  );
+  if (body.images.length === 0) {
+    return { viewer_variant: viewer.viewerVariant, items: [] };
+  }
+
+  const scopeRunDirs = [
+    ...new Set(body.images.map((item) => item.run_dir)),
+  ];
+  const data = await loadBlindSourceData(
+    supabase,
+    viewer.viewerVariant,
+    scopeRunDirs,
+  );
+  const urlBuilder = new BlindMediaUrlBuilder(
+    viewer.viewerVariant,
+    viewer.nsfwEnabled,
+    data.runs,
+  );
+  const candidatesByCell = new Map<string, BlindRawCellCandidate>();
+  for (const candidate of data.pool) {
+    candidatesByCell.set(cellLookupKey(candidate), candidate);
+  }
+
+  const items: BlindResolvedImageItem[] = [];
+  for (const stableId of body.images) {
+    const candidate = candidatesByCell.get(cellLookupKey(stableId));
+    const runInfo = candidate ? data.runs.get(candidate.run_dir) : undefined;
+    const selected =
+      candidate && runInfo
+        ? selectVisibleImageVariants(candidate, viewer.viewerVariant)
+        : null;
+    const item = resolveBlindResolvedImageItem(
+      stableId,
+      {
+        candidate,
+        hasRunInfo: Boolean(runInfo),
+        selected,
+      },
+      (resolvedCandidate, ref) =>
+        urlBuilder.buildUrl(resolvedCandidate, ref),
+    );
+    if (!isBlindResolvedImageItem(item)) {
+      throw new Error("Invalid resolved blind image item");
+    }
+    items.push(item);
+  }
+
+  return { viewer_variant: viewer.viewerVariant, items };
 }
 
 export async function revealBlindTestCombos(

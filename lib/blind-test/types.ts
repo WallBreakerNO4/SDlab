@@ -184,6 +184,8 @@ export type BlindDrawResponse =
       group: BlindGroup;
     };
 
+export type BlindImageUnavailableReason = "permission_or_not_found";
+
 export interface BlindRevealedSampleImage {
   stable_id: StableImageId;
   display_url: string | null;
@@ -193,6 +195,7 @@ export interface BlindRevealedSampleImage {
   blurhash: string | null;
   is_private: boolean;
   unavailable?: boolean;
+  unavailable_reason?: BlindImageUnavailableReason;
 }
 
 export interface BlindYPromptParts {
@@ -235,6 +238,28 @@ export interface BlindRevealResponse {
   results: BlindRevealedCombo[];
 }
 
+export interface BlindResolveRequest {
+  images: StableImageId[];
+  exclude_nsfw_in_session?: boolean;
+}
+
+export type BlindResolvedImageItem =
+  | {
+      status: "available";
+      stable_id: StableImageId;
+      image: BlindCandidateImage;
+    }
+  | {
+      status: "unavailable";
+      stable_id: StableImageId;
+      reason: BlindImageUnavailableReason;
+    };
+
+export interface BlindResolveResponse {
+  viewer_variant: BlindViewerVisibility;
+  items: BlindResolvedImageItem[];
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -242,6 +267,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
+
+const STABLE_ID_ALLOWED_KEYS = new Set([
+  "run_dir",
+  "y_index",
+  "x_index",
+  "batch_index",
+  "cache_key",
+]);
 
 const STABLE_ID_FORBIDDEN_KEYS = [
   "grant",
@@ -311,6 +344,11 @@ export function isStableImageId(value: unknown): value is StableImageId {
   if (!isRecord(value)) return false;
   for (const key of STABLE_ID_FORBIDDEN_KEYS) {
     if (Object.prototype.hasOwnProperty.call(value, key)) return false;
+  }
+  if (
+    Object.keys(value).some((key) => !STABLE_ID_ALLOWED_KEYS.has(key))
+  ) {
+    return false;
   }
   return (
     typeof value.run_dir === "string" &&
@@ -382,28 +420,191 @@ export function isBlindCandidateCard(
   ) {
     return false;
   }
-  if (!isRecord(value.image)) return false;
+  return isBlindCandidateImageValue(value.image);
+}
+
+function isBlindCandidateImageValue(
+  value: unknown,
+): value is BlindCandidateImage {
+  if (!isRecord(value)) return false;
   if (
-    Object.keys(value.image).some(
-      (key) => !CANDIDATE_IMAGE_ALLOWED_KEYS.has(key),
-    )
+    Object.keys(value).some((key) => !CANDIDATE_IMAGE_ALLOWED_KEYS.has(key))
   ) {
     return false;
   }
-  const image = value.image;
   return (
-    typeof image.display_url === "string" &&
-    image.display_url.length > 0 &&
-    (image.thumb_url === null || typeof image.thumb_url === "string") &&
-    (image.width === null ||
-      (typeof image.width === "number" &&
-        Number.isFinite(image.width) &&
-        image.width >= 0)) &&
-    (image.height === null ||
-      (typeof image.height === "number" &&
-        Number.isFinite(image.height) &&
-        image.height >= 0)) &&
-    (image.blurhash === null || typeof image.blurhash === "string") &&
-    typeof image.is_private === "boolean"
+    typeof value.display_url === "string" &&
+    value.display_url.length > 0 &&
+    (value.thumb_url === null || typeof value.thumb_url === "string") &&
+    (value.width === null ||
+      (typeof value.width === "number" &&
+        Number.isFinite(value.width) &&
+        value.width >= 0)) &&
+    (value.height === null ||
+      (typeof value.height === "number" &&
+        Number.isFinite(value.height) &&
+        value.height >= 0)) &&
+    (value.blurhash === null || typeof value.blurhash === "string") &&
+    typeof value.is_private === "boolean"
   );
+}
+
+const RESOLVED_ITEM_AVAILABLE_ALLOWED_KEYS = new Set([
+  "status",
+  "stable_id",
+  "image",
+]);
+
+const RESOLVED_ITEM_UNAVAILABLE_ALLOWED_KEYS = new Set([
+  "status",
+  "stable_id",
+  "reason",
+]);
+
+const RESOLVE_REQUEST_ALLOWED_KEYS = new Set([
+  "images",
+  "exclude_nsfw_in_session",
+]);
+
+function isBlindViewerVisibility(
+  value: unknown,
+): value is BlindViewerVisibility {
+  return (
+    value === "public" || value === "auth_sfw" || value === "auth_nsfw"
+  );
+}
+
+export function isBlindResolvedImageItem(
+  value: unknown,
+): value is BlindResolvedImageItem {
+  if (!isRecord(value)) return false;
+  if (value.status === "available") {
+    const keys = Object.keys(value);
+    if (
+      keys.length !== RESOLVED_ITEM_AVAILABLE_ALLOWED_KEYS.size ||
+      keys.some((key) => !RESOLVED_ITEM_AVAILABLE_ALLOWED_KEYS.has(key))
+    ) {
+      return false;
+    }
+    return (
+      isStableImageId(value.stable_id) &&
+      isBlindCandidateImageValue(value.image)
+    );
+  }
+  if (value.status === "unavailable") {
+    const keys = Object.keys(value);
+    if (
+      keys.length !== RESOLVED_ITEM_UNAVAILABLE_ALLOWED_KEYS.size ||
+      keys.some((key) => !RESOLVED_ITEM_UNAVAILABLE_ALLOWED_KEYS.has(key))
+    ) {
+      return false;
+    }
+    return (
+      isStableImageId(value.stable_id) &&
+      value.reason === "permission_or_not_found"
+    );
+  }
+  return false;
+}
+
+export function isBlindResolveResponse(
+  value: unknown,
+): value is BlindResolveResponse {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+  if (
+    keys.length !== 2 ||
+    keys.some((key) => key !== "viewer_variant" && key !== "items")
+  ) {
+    return false;
+  }
+  return (
+    isBlindViewerVisibility(value.viewer_variant) &&
+    Array.isArray(value.items) &&
+    value.items.every(isBlindResolvedImageItem)
+  );
+}
+
+export function parseBlindResolveRequest(
+  value: unknown,
+  maxImages = 100,
+): BlindResolveRequest | null {
+  if (!isRecord(value)) return null;
+  if (
+    Object.keys(value).some((key) => !RESOLVE_REQUEST_ALLOWED_KEYS.has(key))
+  ) {
+    return null;
+  }
+  if (!Array.isArray(value.images) || value.images.length > maxImages) {
+    return null;
+  }
+  const images: StableImageId[] = [];
+  for (const raw of value.images) {
+    if (!isStableImageId(raw)) return null;
+    images.push({ ...raw });
+  }
+  const parsed: BlindResolveRequest = { images };
+  if (value.exclude_nsfw_in_session !== undefined) {
+    if (typeof value.exclude_nsfw_in_session !== "boolean") return null;
+    parsed.exclude_nsfw_in_session = value.exclude_nsfw_in_session;
+  }
+  return parsed;
+}
+
+export interface BlindResolvedCandidateSelection {
+  display: BlindImageVariantRef;
+  thumb: BlindImageVariantRef | null;
+  isPrivate: boolean;
+}
+
+export interface BlindResolvedCandidateContext {
+  candidate: BlindRawCellCandidate | null | undefined;
+  hasRunInfo: boolean;
+  selected: BlindResolvedCandidateSelection | null;
+}
+
+export function resolveBlindResolvedImageItem(
+  stableId: StableImageId,
+  context: BlindResolvedCandidateContext,
+  buildUrl: (
+    candidate: BlindRawCellCandidate,
+    ref: BlindImageVariantRef,
+  ) => string,
+): BlindResolvedImageItem {
+  const { candidate, hasRunInfo, selected } = context;
+  if (
+    !hasRunInfo ||
+    !candidate ||
+    !selected ||
+    candidate.run_dir !== stableId.run_dir ||
+    candidate.y_index !== stableId.y_index ||
+    candidate.x_index !== stableId.x_index ||
+    candidate.batch_index !== stableId.batch_index ||
+    selected.display.cache_key !== stableId.cache_key
+  ) {
+    return {
+      status: "unavailable",
+      stable_id: { ...stableId },
+      reason: "permission_or_not_found",
+    };
+  }
+
+  const item: BlindResolvedImageItem = {
+    status: "available",
+    stable_id: { ...stableId },
+    image: {
+      display_url: buildUrl(candidate, selected.display),
+      thumb_url: selected.thumb
+        ? buildUrl(candidate, selected.thumb)
+        : null,
+      width: candidate.width,
+      height: candidate.height,
+      blurhash: candidate.blurhash,
+      is_private: selected.isPrivate,
+    },
+  };
+  if (!isBlindResolvedImageItem(item)) {
+    throw new Error("Invalid resolved blind image item");
+  }
+  return item;
 }

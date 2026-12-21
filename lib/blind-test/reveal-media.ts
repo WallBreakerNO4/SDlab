@@ -52,6 +52,7 @@ function unavailableSampleImage(
     blurhash: null,
     is_private: false,
     unavailable: true,
+    unavailable_reason: "permission_or_not_found",
   };
 }
 

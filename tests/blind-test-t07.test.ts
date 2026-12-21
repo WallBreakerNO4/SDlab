@@ -599,6 +599,7 @@ test("揭晓样图组装：失效亲选图标记不可用且不用其他图冒�
     blurhash: null,
     is_private: false,
     unavailable: true,
+    unavailable_reason: "permission_or_not_found",
   });
   assert.deepEqual(
     assembled.sample_images.map((image) => image.stable_id.x_index),

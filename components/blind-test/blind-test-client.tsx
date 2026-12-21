@@ -1,10 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
+import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
-
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import {
   aggregateBlindResults,
   applyDrawnGroup,
@@ -20,14 +27,32 @@ import {
   togglePickingSlot,
 } from "@/lib/blind-test/session";
 import {
+  createPersistedInProgressFromFlow,
+  createPersistedRevealedResult,
+  deleteInProgressSession,
+  deleteLastRevealedResult,
+  getBlindStorageIdentitySegment,
+  loadBlindStorageSnapshot,
+  resolveBlindStorageIdentity,
+  saveInProgressSession,
+  saveLastRevealedResult,
+  type PersistedBlindGroup,
+  type PersistedBlindInProgressSession,
+  type PersistedBlindRevealedResult,
+} from "@/lib/blind-test/storage";
+import {
   isBlindCandidateCard,
+  isBlindResolveResponse,
   isStableImageId,
+  serializeStableImageId,
   type BlindCandidateCard,
+  type BlindCandidateImage,
   type BlindCatalogResponse,
   type BlindDrawRequest,
   type BlindDrawResponse,
   type BlindGroup,
   type BlindGroupSubmissionAction,
+  type BlindPickingFlowState,
   type BlindRevealedCombo,
   type BlindRevealedSampleImage,
   type BlindRevealRequest,
@@ -38,6 +63,7 @@ import {
   type BlindTestMode,
   type BlindViewerVisibility,
   type BlindYPromptParts,
+  type StableImageId,
 } from "@/lib/blind-test/types";
 
 import { cn } from "@/lib/utils";
@@ -159,7 +185,9 @@ function isRevealedSampleImage(
     (value.height === null || typeof value.height === "number") &&
     (value.blurhash === null || typeof value.blurhash === "string") &&
     typeof value.is_private === "boolean" &&
-    (value.unavailable === undefined || typeof value.unavailable === "boolean")
+    (value.unavailable === undefined || typeof value.unavailable === "boolean") &&
+    (value.unavailable_reason === undefined ||
+      typeof value.unavailable_reason === "string")
   );
 }
 
@@ -227,8 +255,71 @@ function parseBlindRevealResponse(value: unknown): BlindRevealResponse | null {
   return { viewer_variant: value.viewer_variant, results };
 }
 
+function createBlindSessionId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `blind-${crypto.randomUUID()}`;
+  }
+  return `blind-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function collectPersistedStableIds(
+  record: PersistedBlindInProgressSession,
+): StableImageId[] {
+  const byKey = new Map<string, StableImageId>();
+  const groups: Array<PersistedBlindGroup | null> = [
+    record.current_group,
+    record.last_submitted_group,
+    record.stashed_next_group,
+  ];
+  for (const group of groups) {
+    if (!group) continue;
+    for (const candidate of group.candidates) {
+      const key = serializeStableImageId(candidate.stable_id);
+      if (!byKey.has(key)) {
+        byKey.set(key, { ...candidate.stable_id });
+      }
+    }
+  }
+  return [...byKey.values()];
+}
+
+function rebuildPersistedGroup(
+  persisted: PersistedBlindGroup | null,
+  imagesByKey: Map<string, BlindCandidateImage>,
+): BlindGroup | null {
+  if (!persisted) return null;
+  const candidates: BlindCandidateCard[] = [];
+  for (const candidate of persisted.candidates) {
+    const image = imagesByKey.get(serializeStableImageId(candidate.stable_id));
+    if (!image) return null;
+    candidates.push({
+      slot_index: candidate.slot_index,
+      slot_id: candidate.slot_id,
+      subject_key: candidate.subject_key,
+      combo_id: candidate.combo_id,
+      stable_id: { ...candidate.stable_id },
+      image,
+    });
+  }
+  return {
+    group_index: persisted.group_index,
+    subject_key: persisted.subject_key,
+    candidates,
+  };
+}
+
 export function BlindTestClient() {
   const t = useTranslations("blindTest");
+  const { user } = useAuth();
+  const identity = useMemo(
+    () => resolveBlindStorageIdentity(user?.id ?? null),
+    [user?.id],
+  );
+  const identityKey = getBlindStorageIdentitySegment(identity);
+  const identityRef = useRef(identity);
 
   const [phase, setPhase] = useState<BlindTestPhase>("start");
   const [summaryReason, setSummaryReason] =
@@ -245,7 +336,43 @@ export function BlindTestClient() {
   const [selectedModelRunDir, setSelectedModelRunDir] = useState<string | null>(
     null,
   );
+  const [isResuming, setIsResuming] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [storageReady, setStorageReady] = useState(false);
+  const [loadedIdentityKey, setLoadedIdentityKey] = useState<string | null>(
+    null,
+  );
+  const [storageAvailable, setStorageAvailable] = useState(true);
+  const [savedInProgress, setSavedInProgress] =
+    useState<PersistedBlindInProgressSession | null>(null);
+  const [savedLastRevealed, setSavedLastRevealed] =
+    useState<PersistedBlindRevealedResult | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const sessionCreatedAtRef = useRef<number | null>(null);
+  const excludeNsfwInSessionRef = useRef(false);
+
+  useEffect(() => {
+    identityRef.current = identity;
+  }, [identity]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const snapshot = loadBlindStorageSnapshot(identity);
+    if (cancelled) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate browser-only blind test storage snapshot after mount
+    setStorageAvailable(snapshot.storageAvailable);
+    setSavedInProgress(snapshot.inProgress);
+    setSavedLastRevealed(snapshot.lastRevealed);
+    setStorageReady(true);
+    setLoadedIdentityKey(identityKey);
+    setResumeError(null);
+    setResumeNotice(null);
+    return () => {
+      cancelled = true;
+    };
+  }, [identity, identityKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -278,6 +405,36 @@ export function BlindTestClient() {
       controller.abort();
     };
   }, [catalogReloadKey]);
+
+  function persistInProgress(
+    nextFlow: BlindPickingFlowState,
+    options?: { resetSession?: boolean },
+  ): void {
+    if (isBlindFlowRevealed(nextFlow)) return;
+    let sessionId = sessionIdRef.current;
+    let createdAt = sessionCreatedAtRef.current;
+    if (!sessionId || options?.resetSession) {
+      sessionId = createBlindSessionId();
+      createdAt = Date.now();
+      sessionIdRef.current = sessionId;
+      sessionCreatedAtRef.current = createdAt;
+    }
+    const now = Date.now();
+    const record = createPersistedInProgressFromFlow({
+      sessionId,
+      createdAt: createdAt ?? now,
+      updatedAt: now,
+      excludeNsfwInSession: excludeNsfwInSessionRef.current,
+      flow: nextFlow,
+    });
+    const result = saveInProgressSession(identityRef.current, record);
+    if (!result.storageAvailable) {
+      setStorageAvailable(false);
+    }
+    if (result.ok) {
+      setSavedInProgress(result.record);
+    }
+  }
 
   async function requestDraw(
     state: BlindSessionState,
@@ -319,9 +476,11 @@ export function BlindTestClient() {
     mode: BlindTestMode,
     targetRunDir: string | null,
   ) {
-    if (isDrawing || isRevealing) return;
+    if (isDrawing || isRevealing || isResuming) return;
     setIsDrawing(true);
     setErrorMessage(null);
+    setResumeError(null);
+    setResumeNotice(null);
 
     const freshFlow = createInitialPickingFlow(
       mode,
@@ -331,6 +490,7 @@ export function BlindTestClient() {
     setResults([]);
     setCompletedGroups(0);
     setSummaryReason("manual");
+    excludeNsfwInSessionRef.current = false;
 
     const draw = await requestDraw(freshFlow.session, 0);
     if (!draw) {
@@ -339,11 +499,11 @@ export function BlindTestClient() {
       return;
     }
 
-    setFlow(
-      draw.exhausted
-        ? applyExhaustedDraw(freshFlow)
-        : applyDrawnGroup(freshFlow, draw.group),
-    );
+    const nextFlow = draw.exhausted
+      ? applyExhaustedDraw(freshFlow)
+      : applyDrawnGroup(freshFlow, draw.group);
+    setFlow(nextFlow);
+    persistInProgress(nextFlow, { resetSession: true });
     setPhase("picking");
     setIsDrawing(false);
   }
@@ -358,7 +518,9 @@ export function BlindTestClient() {
 
   function handleToggleSlot(slotIndex: number) {
     if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
-    setFlow((current) => togglePickingSlot(current, slotIndex));
+    const nextFlow = togglePickingSlot(flow, slotIndex);
+    setFlow(nextFlow);
+    persistInProgress(nextFlow);
   }
 
   async function handleSubmitGroup(action: BlindGroupSubmissionAction) {
@@ -375,6 +537,7 @@ export function BlindTestClient() {
     if (!commit.needsDraw) {
       setErrorMessage(null);
       setFlow(commit.nextFlow);
+      persistInProgress(commit.nextFlow);
       return;
     }
 
@@ -388,6 +551,7 @@ export function BlindTestClient() {
     if (!draw) {
       if (commit.shouldTriggerInvite) {
         setFlow(commit.nextFlow);
+        persistInProgress(commit.nextFlow);
         setSummaryReason("invite");
         setErrorMessage(t("drawError"));
         setPhase("summary");
@@ -398,31 +562,26 @@ export function BlindTestClient() {
       return;
     }
 
+    const nextFlow = draw.exhausted
+      ? applyExhaustedDraw(commit.nextFlow)
+      : applyDrawnGroup(commit.nextFlow, draw.group);
+    setFlow(nextFlow);
+    persistInProgress(nextFlow);
     if (commit.shouldTriggerInvite) {
-      if (draw.exhausted) {
-        setFlow(applyExhaustedDraw(commit.nextFlow));
-        setSummaryReason("exhausted");
-      } else {
-        setFlow(applyDrawnGroup(commit.nextFlow, draw.group));
-        setSummaryReason("invite");
-      }
+      setSummaryReason(draw.exhausted ? "exhausted" : "invite");
       setPhase("summary");
       setIsDrawing(false);
       return;
     }
-
-    setFlow(
-      draw.exhausted
-        ? applyExhaustedDraw(commit.nextFlow)
-        : applyDrawnGroup(commit.nextFlow, draw.group),
-    );
     setIsDrawing(false);
   }
 
   function handleRollback() {
     if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
     setErrorMessage(null);
-    setFlow((current) => rollbackToPreviousGroup(current));
+    const nextFlow = rollbackToPreviousGroup(flow);
+    setFlow(nextFlow);
+    persistInProgress(nextFlow);
   }
 
   function handleOpenSummary() {
@@ -450,6 +609,7 @@ export function BlindTestClient() {
     setErrorMessage(null);
 
     if (flow.current_group) {
+      persistInProgress(flow);
       setPhase("picking");
       return;
     }
@@ -465,11 +625,14 @@ export function BlindTestClient() {
       return;
     }
 
+    const nextFlow = draw.exhausted
+      ? applyExhaustedDraw(flow)
+      : applyDrawnGroup(flow, draw.group);
+    setFlow(nextFlow);
+    persistInProgress(nextFlow);
     if (draw.exhausted) {
-      setFlow((current) => applyExhaustedDraw(current));
       setSummaryReason("exhausted");
     } else {
-      setFlow((current) => applyDrawnGroup(current, draw.group));
       setPhase("picking");
     }
     setIsDrawing(false);
@@ -491,7 +654,10 @@ export function BlindTestClient() {
     const groupsSubmitted = countEffectiveSubmissions(
       flow.session.submissions,
     );
-    const body: BlindRevealRequest = { combos };
+    const body: BlindRevealRequest = {
+      combos,
+      exclude_nsfw_in_session: excludeNsfwInSessionRef.current,
+    };
 
     try {
       const response = await fetch("/api/blind-test/reveal", {
@@ -508,11 +674,286 @@ export function BlindTestClient() {
       setCompletedGroups(groupsSubmitted);
       setFlow((current) => lockBlindFlowAsRevealed(current));
       setPhase("results");
+
+      const anonymousSummary = computeBlindAnonymousSummary(
+        flow.session.submissions,
+      );
+      const record = createPersistedRevealedResult({
+        sessionId: sessionIdRef.current ?? createBlindSessionId(),
+        mode: flow.session.mode,
+        targetRunDir: flow.session.target_run_dir,
+        excludeNsfwInSession: excludeNsfwInSessionRef.current,
+        completedGroupsCount: anonymousSummary.completed_groups_count,
+        effectiveGroupsCount: groupsSubmitted,
+        viewedImagesCount: anonymousSummary.viewed_images_count,
+        combos,
+      });
+      const saveResult = saveLastRevealedResult(identityRef.current, record);
+      if (!saveResult.storageAvailable) {
+        setStorageAvailable(false);
+      }
+      if (saveResult.ok) {
+        setSavedInProgress(null);
+        setSavedLastRevealed(saveResult.record);
+      } else if (!saveResult.storageAvailable) {
+        setSavedInProgress(null);
+      }
     } catch {
       setErrorMessage(t("revealError"));
     } finally {
       setIsRevealing(false);
     }
+  }
+
+  async function handleResumeInProgress() {
+    if (!savedInProgress || isResuming || isDrawing || isRevealing) return;
+    setIsResuming(true);
+    setErrorMessage(null);
+    setResumeError(null);
+    setResumeNotice(null);
+
+    const record = savedInProgress;
+    try {
+      const images = collectPersistedStableIds(record);
+      const imagesByKey = new Map<string, BlindCandidateImage>();
+
+      if (images.length > 0) {
+        try {
+          const response = await fetch("/api/blind-test/resolve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({
+              images,
+              exclude_nsfw_in_session: record.exclude_nsfw_in_session,
+            }),
+          });
+          if (!response.ok) throw new Error("resolve_request_failed");
+          const payload: unknown = await response.json();
+          if (!isBlindResolveResponse(payload)) {
+            throw new Error("resolve_invalid_payload");
+          }
+          for (const item of payload.items) {
+            if (item.status === "available") {
+              imagesByKey.set(
+                serializeStableImageId(item.stable_id),
+                item.image,
+              );
+            }
+          }
+        } catch {
+          setResumeError(t("resumeError"));
+          return;
+        }
+      }
+
+      const rebuiltCurrent = rebuildPersistedGroup(
+        record.current_group,
+        imagesByKey,
+      );
+      const rebuiltLast = rebuildPersistedGroup(
+        record.last_submitted_group,
+        imagesByKey,
+      );
+      const rebuiltStashed = rebuildPersistedGroup(
+        record.stashed_next_group,
+        imagesByKey,
+      );
+
+      sessionIdRef.current = record.session_id;
+      sessionCreatedAtRef.current = record.created_at;
+      excludeNsfwInSessionRef.current = record.exclude_nsfw_in_session;
+
+      const baseFlow: BlindPickingFlowState = {
+        session: record.session,
+        current_group: null,
+        selected_slots: [],
+        exhausted: false,
+        last_submitted_group: rebuiltLast,
+        is_editing_previous: false,
+        stashed_next_group: rebuiltStashed,
+        stashed_exhausted: record.stashed_exhausted,
+        status: "picking",
+        handled_invite_milestones: [...record.handled_invite_milestones],
+      };
+
+      if (record.current_group === null) {
+        if (record.exhausted) {
+          const nextFlow: BlindPickingFlowState = {
+            ...baseFlow,
+            current_group: null,
+            selected_slots: [],
+            exhausted: true,
+            last_submitted_group: rebuiltLast,
+            is_editing_previous: false,
+            stashed_next_group: null,
+            stashed_exhausted: false,
+          };
+          setFlow(nextFlow);
+          setPhase("picking");
+          return;
+        }
+
+        const draw = await requestDraw(
+          record.session,
+          record.session.submissions.length,
+        );
+        if (!draw) {
+          setResumeError(t("resumeError"));
+          return;
+        }
+        const nextFlow = draw.exhausted
+          ? applyExhaustedDraw(baseFlow)
+          : applyDrawnGroup(baseFlow, draw.group);
+        setFlow(nextFlow);
+        persistInProgress(nextFlow);
+        setPhase("picking");
+        return;
+      }
+
+      if (rebuiltCurrent) {
+        const nextFlow: BlindPickingFlowState = {
+          ...baseFlow,
+          current_group: rebuiltCurrent,
+          selected_slots: [...record.selected_slots],
+          exhausted: record.exhausted,
+          last_submitted_group: rebuiltLast,
+          is_editing_previous: record.is_editing_previous,
+          stashed_next_group: rebuiltStashed,
+          stashed_exhausted: record.stashed_exhausted,
+        };
+        setFlow(nextFlow);
+        setPhase("picking");
+        return;
+      }
+
+      // 当前未提交候选有图失效：保留已提交历史，退出编辑态后按当前权限复用暂存组或重抽
+      setResumeNotice(t("resumeRedrawnNotice"));
+
+      if (rebuiltStashed) {
+        const nextFlow: BlindPickingFlowState = {
+          ...baseFlow,
+          current_group: rebuiltStashed,
+          selected_slots: [],
+          exhausted: false,
+          last_submitted_group: rebuiltLast,
+          is_editing_previous: false,
+          stashed_next_group: null,
+          stashed_exhausted: false,
+        };
+        setFlow(nextFlow);
+        persistInProgress(nextFlow);
+        setPhase("picking");
+        return;
+      }
+
+      if (record.is_editing_previous && record.stashed_exhausted) {
+        const nextFlow: BlindPickingFlowState = {
+          ...baseFlow,
+          current_group: null,
+          selected_slots: [],
+          exhausted: true,
+          last_submitted_group: rebuiltLast,
+          is_editing_previous: false,
+          stashed_next_group: null,
+          stashed_exhausted: false,
+        };
+        setFlow(nextFlow);
+        persistInProgress(nextFlow);
+        setPhase("picking");
+        return;
+      }
+
+      const draw = await requestDraw(
+        record.session,
+        record.session.submissions.length,
+      );
+      if (!draw) {
+        setResumeNotice(null);
+        setResumeError(t("resumeError"));
+        return;
+      }
+      const nextFlow = draw.exhausted
+        ? applyExhaustedDraw(baseFlow)
+        : applyDrawnGroup(baseFlow, draw.group);
+      setFlow(nextFlow);
+      persistInProgress(nextFlow);
+      setPhase("picking");
+    } finally {
+      setIsResuming(false);
+    }
+  }
+
+  async function handleViewLastRevealed() {
+    if (!savedLastRevealed || isResuming || isDrawing || isRevealing) return;
+    setIsResuming(true);
+    setErrorMessage(null);
+    setResumeError(null);
+    setResumeNotice(null);
+
+    const record = savedLastRevealed;
+    try {
+      const body: BlindRevealRequest = {
+        combos: record.combos,
+        exclude_nsfw_in_session: record.exclude_nsfw_in_session,
+      };
+      const response = await fetch("/api/blind-test/reveal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error("reveal_request_failed");
+      const payload: unknown = await response.json();
+      const parsed = parseBlindRevealResponse(payload);
+      if (!parsed) throw new Error("reveal_invalid_payload");
+      setResults(parsed.results);
+      setCompletedGroups(record.effective_groups_count);
+      setFlow(
+        lockBlindFlowAsRevealed(
+          createInitialPickingFlow(record.mode, record.target_run_dir),
+        ),
+      );
+      setSummaryReason("manual");
+      setPhase("results");
+    } catch {
+      setResumeError(t("revealError"));
+    } finally {
+      setIsResuming(false);
+    }
+  }
+
+  function handleExitToStart() {
+    if (isDrawing || isRevealing || isResuming) return;
+    setErrorMessage(null);
+    if (flow.status === "picking") {
+      persistInProgress(flow);
+    }
+    const snapshot = loadBlindStorageSnapshot(identityRef.current);
+    setStorageAvailable(snapshot.storageAvailable);
+    setSavedInProgress(snapshot.inProgress);
+    setSavedLastRevealed(snapshot.lastRevealed);
+    setResumeNotice(null);
+    setResumeError(null);
+    setPhase("start");
+  }
+
+  function handleDeleteInProgress() {
+    const result = deleteInProgressSession(identityRef.current);
+    if (!result.storageAvailable) {
+      setStorageAvailable(false);
+    }
+    setSavedInProgress(null);
+    setResumeError(null);
+  }
+
+  function handleDeleteRevealed() {
+    const result = deleteLastRevealedResult(identityRef.current);
+    if (!result.storageAvailable) {
+      setStorageAvailable(false);
+    }
+    setSavedLastRevealed(null);
+    setResumeError(null);
   }
 
   function handleRestart() {
@@ -522,44 +963,167 @@ export function BlindTestClient() {
     setResults([]);
     setCompletedGroups(0);
     setErrorMessage(null);
+    setResumeNotice(null);
+    setResumeError(null);
     setIsDrawing(false);
     setIsRevealing(false);
     setIsModelPickerOpen(false);
     setSelectedModelRunDir(null);
-  }
-
-  function handleExitPicking() {
-    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
-    setErrorMessage(null);
-    setPhase("start");
-  }
-
-  function handleResumePicking() {
-    if (isBlindFlowRevealed(flow) || isDrawing || isRevealing) return;
-    setErrorMessage(null);
-    setPhase("picking");
+    setIsResuming(false);
+    sessionIdRef.current = null;
+    sessionCreatedAtRef.current = null;
+    excludeNsfwInSessionRef.current = false;
+    const snapshot = loadBlindStorageSnapshot(identityRef.current);
+    setStorageAvailable(snapshot.storageAvailable);
+    setSavedInProgress(snapshot.inProgress);
+    setSavedLastRevealed(snapshot.lastRevealed);
+    setStorageReady(true);
+    setLoadedIdentityKey(identityKey);
   }
 
   const canStart =
     catalogStatus === "ready" && catalog !== null && catalog.can_start;
   const summary = computeBlindAnonymousSummary(flow.session.submissions);
   const isRevealed = isBlindFlowRevealed(flow);
-  const hasResumableProgress =
-    !isRevealed && (flow.current_group !== null || flow.exhausted);
-  const resumeProgressText = flow.exhausted
-    ? t("resumeSessionProgressExhausted", {
-        groups: flow.session.submissions.length,
-      })
-    : t("resumeSessionProgress", {
-        current: (flow.current_group?.group_index ?? 0) + 1,
-        count: flow.selected_slots.length,
-      });
   const catalogModels = catalog?.models ?? [];
   const effectiveSelectedRunDir =
     selectedModelRunDir !== null &&
     catalogModels.some((model) => model.run_dir === selectedModelRunDir)
       ? selectedModelRunDir
       : null;
+  const resumeSlotReady = storageReady && loadedIdentityKey === identityKey;
+
+  const resumeSlot: ReactNode = resumeSlotReady ? (
+    <>
+      {!storageAvailable ? (
+        <p
+          role="status"
+          data-testid="blind-test-storage-unavailable-notice"
+          className="border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm leading-relaxed text-foreground"
+        >
+          {t("storageUnavailableNotice")}
+        </p>
+      ) : (
+        <>
+          {savedInProgress ? (
+            <Card
+              data-testid="blind-test-resume-in-progress"
+              className="gap-0 border border-border/60 p-0"
+            >
+              <CardHeader className="gap-2 border-b border-border/40 px-4 py-4">
+                <CardTitle className="text-base font-semibold">
+                  {t("resumeInProgressTitle")}
+                </CardTitle>
+                <CardDescription className="text-sm leading-relaxed">
+                  {t("resumeInProgressMeta", {
+                    count: savedInProgress.session.submissions.length,
+                  })}
+                </CardDescription>
+                <span
+                  data-testid="blind-test-resume-progress"
+                  className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground"
+                >
+                  {savedInProgress.exhausted
+                    ? t("resumeSessionProgressExhausted", {
+                        groups: savedInProgress.session.submissions.length,
+                      })
+                    : t("resumeSessionProgress", {
+                        current:
+                          (savedInProgress.current_group?.group_index ?? 0) +
+                          1,
+                        count: savedInProgress.selected_slots.length,
+                      })}
+                </span>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-center gap-2 px-4 py-4">
+                <Button
+                  type="button"
+                  size="lg"
+                  className="min-h-11 px-5"
+                  data-testid="blind-test-resume-btn"
+                  disabled={isResuming || isDrawing || isRevealing}
+                  onClick={() => void handleResumeInProgress()}
+                >
+                  {isResuming
+                    ? t("resumingButton")
+                    : t("resumeInProgressButton")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  className="min-h-11 px-5"
+                  data-testid="blind-test-delete-progress-btn"
+                  disabled={isResuming}
+                  onClick={handleDeleteInProgress}
+                >
+                  {t("deleteInProgressButton")}
+                </Button>
+              </CardContent>
+            </Card>
+          ) : null}
+          {savedLastRevealed ? (
+            <Card
+              data-testid="blind-test-resume-revealed"
+              className="gap-0 border border-border/60 p-0"
+            >
+              <CardHeader className="gap-2 border-b border-border/40 px-4 py-4">
+                <CardTitle className="text-base font-semibold">
+                  {t("resumeRevealedTitle")}
+                </CardTitle>
+                <CardDescription className="text-sm leading-relaxed">
+                  {t("resumeRevealedMeta", {
+                    groups: savedLastRevealed.effective_groups_count,
+                    count: savedLastRevealed.combos.length,
+                  })}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap items-center gap-2 px-4 py-4">
+                <Button
+                  type="button"
+                  size="lg"
+                  className="min-h-11 px-5"
+                  data-testid="blind-test-view-last-revealed-btn"
+                  disabled={isResuming || isDrawing || isRevealing}
+                  onClick={() => void handleViewLastRevealed()}
+                >
+                  {isResuming
+                    ? t("resumingButton")
+                    : t("viewLastRevealedButton")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  className="min-h-11 px-5"
+                  data-testid="blind-test-delete-revealed-btn"
+                  disabled={isResuming}
+                  onClick={handleDeleteRevealed}
+                >
+                  {t("deleteRevealedButton")}
+                </Button>
+              </CardContent>
+            </Card>
+          ) : null}
+          <p
+            data-testid="blind-test-local-only-note"
+            className="text-xs leading-relaxed text-muted-foreground"
+          >
+            {t("localOnlyNote")}
+          </p>
+        </>
+      )}
+      {resumeError ? (
+        <p
+          role="alert"
+          data-testid="blind-test-resume-error"
+          className="text-xs text-destructive"
+        >
+          {resumeError}
+        </p>
+      ) : null}
+    </>
+  ) : null;
 
   return (
     <main
@@ -578,42 +1142,46 @@ export function BlindTestClient() {
             : "mx-auto flex w-full max-w-6xl flex-col px-4 py-6 md:px-8 md:py-10",
         )}
       >
+        {phase === "picking" && (!storageAvailable || resumeNotice) ? (
+          <div className="mb-2 flex shrink-0 flex-col gap-1.5">
+            {!storageAvailable ? (
+              <p
+                role="status"
+                data-testid="blind-test-storage-unavailable-notice"
+                className="border border-destructive/40 bg-destructive/5 px-3 py-1.5 text-xs leading-relaxed text-foreground"
+              >
+                {t("storageUnavailableNotice")}
+              </p>
+            ) : null}
+            {resumeNotice ? (
+              <p
+                role="status"
+                data-testid="blind-test-resume-notice"
+                className="border border-border/60 bg-muted/10 px-3 py-1.5 text-xs leading-relaxed text-foreground"
+              >
+                {resumeNotice}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {phase === "summary" && !storageAvailable ? (
+          <p
+            role="status"
+            data-testid="blind-test-storage-unavailable-notice"
+            className="mb-4 border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm leading-relaxed text-foreground"
+          >
+            {t("storageUnavailableNotice")}
+          </p>
+        ) : null}
         {phase === "start" ? (
           <BlindTestStart
             status={catalogStatus}
             canStart={canStart}
-            isStarting={isDrawing}
+            isStarting={isDrawing || isResuming}
             errorMessage={errorMessage}
             onStart={handleStartFree}
             onRetryCatalog={handleRetryCatalog}
-            resumeSlot={
-              hasResumableProgress ? (
-                <div className="flex flex-col gap-3 border border-border/60 bg-card/60 p-4 text-left">
-                  <div className="flex flex-col gap-1">
-                    <p className="text-sm font-medium text-foreground">
-                      {t("resumeSessionTitle")}
-                    </p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {t("resumeSessionDescription")}
-                    </p>
-                  </div>
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    {resumeProgressText}
-                  </span>
-                  <div>
-                    <Button
-                      type="button"
-                      size="lg"
-                      className="min-h-11 px-5 font-mono text-xs uppercase tracking-[0.15em]"
-                      data-testid="blind-test-resume-btn"
-                      onClick={handleResumePicking}
-                    >
-                      {t("resumeSessionButton")}
-                    </Button>
-                  </div>
-                </div>
-              ) : undefined
-            }
+            resumeSlot={resumeSlot}
             optionsSlot={
               catalogStatus === "ready" && catalogModels.length > 0 ? (
                 <BlindTestModelSelector
@@ -630,21 +1198,23 @@ export function BlindTestClient() {
           />
         ) : null}
         {phase === "picking" ? (
-          <BlindTestStage
-            currentGroup={flow.current_group}
-            exhausted={flow.exhausted}
-            selectedSlots={flow.selected_slots}
-            isDrawing={isDrawing}
-            isRevealing={isRevealing}
-            isEditingPrevious={flow.is_editing_previous}
-            canRollback={canRollbackPreviousGroup(flow)}
-            errorMessage={errorMessage}
-            onToggleSlot={handleToggleSlot}
-            onSubmit={handleSubmitGroup}
-            onRollback={handleRollback}
-            onReveal={handleOpenSummary}
-            onExit={handleExitPicking}
-          />
+          <div className="flex min-h-0 flex-1 flex-col">
+            <BlindTestStage
+              currentGroup={flow.current_group}
+              exhausted={flow.exhausted}
+              selectedSlots={flow.selected_slots}
+              isDrawing={isDrawing}
+              isRevealing={isRevealing}
+              isEditingPrevious={flow.is_editing_previous}
+              canRollback={canRollbackPreviousGroup(flow)}
+              errorMessage={errorMessage}
+              onToggleSlot={handleToggleSlot}
+              onSubmit={handleSubmitGroup}
+              onRollback={handleRollback}
+              onReveal={handleOpenSummary}
+              onExit={handleExitToStart}
+            />
+          </div>
         ) : null}
         {phase === "summary" ? (
           <BlindTestSummary
@@ -662,6 +1232,7 @@ export function BlindTestClient() {
           <BlindTestResults
             results={results}
             groupsCount={completedGroups}
+            storageUnavailable={!storageAvailable}
             onRestart={handleRestart}
           />
         ) : null}

@@ -48,6 +48,7 @@ type ResultCardActionsRenderer = (
 type BlindTestResultsProps = {
   results: BlindRevealedCombo[];
   groupsCount: number;
+  storageUnavailable?: boolean;
   onRestart: () => void;
   renderCardActions?: ResultCardActionsRenderer;
 };
@@ -106,6 +107,14 @@ function ResultImage({
           </>
         )}
       </div>
+      {isUnavailable && kind === "picked" ? (
+        <p
+          data-testid="blind-test-picked-image-unavailable-reason"
+          className="border-t border-border/30 bg-muted/10 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground"
+        >
+          {t("resultPickedImageUnavailableReason")}
+        </p>
+      ) : null}
       <figcaption className="flex items-center justify-between gap-2 border-t border-border/40 bg-background/60 px-2 py-1.5">
         <Badge
           variant={kind === "picked" ? "default" : "outline"}
@@ -472,6 +481,7 @@ function ResultCard({
 export function BlindTestResults({
   results,
   groupsCount,
+  storageUnavailable = false,
   onRestart,
   renderCardActions,
 }: BlindTestResultsProps) {
@@ -559,6 +569,15 @@ export function BlindTestResults({
       data-testid="blind-test-results"
       className="flex w-full flex-col gap-6"
     >
+      {storageUnavailable ? (
+        <p
+          role="status"
+          data-testid="blind-test-storage-unavailable-notice"
+          className="border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm leading-relaxed text-foreground"
+        >
+          {t("storageUnavailableNotice")}
+        </p>
+      ) : null}
       <header className="flex flex-col gap-4 border-b border-border/40 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex min-w-0 flex-col gap-2">
           <h1 className="text-2xl font-black tracking-tight md:text-3xl">

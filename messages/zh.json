@@ -539,6 +539,20 @@
     "resultCopySuccess": "已复制到剪贴板",
     "resultCopyFailed": "复制失败，请手动复制",
     "resultExtraSamplesExpand": "展开其余 {count} 张样图",
-    "resultExtraSamplesCollapse": "收起其余 {count} 张样图"
+    "resultExtraSamplesCollapse": "收起其余 {count} 张样图",
+    "resultPickedImageUnavailableReason": "这张亲选图因当前权限或内容偏好限制不可见，或图片资源已失效；不会用其他样图替代。",
+    "resumeInProgressTitle": "有一局尚未完成的盲测",
+    "resumeInProgressMeta": "已完成 {count} 组，可以接着上次的进度继续挑选。",
+    "resumeInProgressButton": "继续本局",
+    "deleteInProgressButton": "删除进度",
+    "resumeRevealedTitle": "最近一次揭晓",
+    "resumeRevealedMeta": "共完成 {groups} 组，找到 {count} 个偏好组合。",
+    "viewLastRevealedButton": "查看最近揭晓",
+    "deleteRevealedButton": "删除记录",
+    "localOnlyNote": "盲测进度与最近一次结果仅保存在当前浏览器本地，不跨设备同步。",
+    "storageUnavailableNotice": "当前浏览器无法保存本地进度，本局为一次性体验，刷新或关闭页面后不会保留进度与结果。",
+    "resumingButton": "正在恢复…",
+    "resumeError": "恢复上次进度失败，请稍后重试。",
+    "resumeRedrawnNotice": "部分未提交的候选图已不可见，已按当前权限重新抽取了一组候选。"
   }
 }
