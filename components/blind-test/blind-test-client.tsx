@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
+import { AuthLoginDialog } from "@/components/auth-login-dialog";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -12,6 +13,10 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import {
+  isComboFavorited,
+  type BlindResultProtectedAction,
+} from "@/lib/blind-test/result-actions";
 import {
   aggregateBlindResults,
   applyDrawnGroup,
@@ -69,10 +74,12 @@ import {
 import { cn } from "@/lib/utils";
 
 import { BlindTestModelSelector } from "./blind-test-model-selector";
+import { BlindTestResultActions } from "./blind-test-result-actions";
 import { BlindTestResults } from "./blind-test-results";
 import { BlindTestStage } from "./blind-test-stage";
 import { BlindTestStart } from "./blind-test-start";
 import { BlindTestSummary } from "./blind-test-summary";
+import { useBlindTestFavorites } from "./use-blind-test-favorites";
 
 type BlindTestPhase = "start" | "picking" | "summary" | "results";
 type CatalogStatus = "loading" | "ready" | "error";
@@ -314,6 +321,16 @@ function rebuildPersistedGroup(
 export function BlindTestClient() {
   const t = useTranslations("blindTest");
   const { user } = useAuth();
+  const isAuthenticated = user !== null;
+  const {
+    favoriteKeys,
+    isLoading: isFavoritesLoading,
+    pendingKeys,
+    comparingKeys,
+    toggleFavorite,
+    favoriteAndCompare,
+  } = useBlindTestFavorites();
+  const [loginDialogOpen, setLoginDialogOpen] = useState(false);
   const identity = useMemo(
     () => resolveBlindStorageIdentity(user?.id ?? null),
     [user?.id],
@@ -505,6 +522,16 @@ export function BlindTestClient() {
 
   function handleStartModel(targetRunDir: string) {
     void startSession("model", targetRunDir);
+  }
+
+  // T13 会在这里保留游客操作意图并在登录成功后自动续做；T12 先弹出登录框。
+  function handleRequireLoginForAction(
+    action: BlindResultProtectedAction,
+    combo: BlindRevealedCombo,
+  ) {
+    void action;
+    void combo;
+    setLoginDialogOpen(true);
   }
 
   function handleToggleSlot(slotIndex: number) {
@@ -1225,9 +1252,26 @@ export function BlindTestClient() {
             groupsCount={completedGroups}
             storageUnavailable={!storageAvailable}
             onRestart={handleRestart}
+            renderCardActions={(combo) => (
+              <BlindTestResultActions
+                combo={combo}
+                isAuthenticated={isAuthenticated}
+                isFavorited={isComboFavorited(favoriteKeys, combo)}
+                isFavoritesLoading={isFavoritesLoading}
+                isPending={pendingKeys.has(combo.style_key)}
+                isComparing={comparingKeys.has(combo.style_key)}
+                onToggleFavorite={toggleFavorite}
+                onFavoriteAndCompare={favoriteAndCompare}
+                onRequireLoginForAction={handleRequireLoginForAction}
+              />
+            )}
           />
         ) : null}
       </div>
+      <AuthLoginDialog
+        open={loginDialogOpen}
+        onOpenChange={setLoginDialogOpen}
+      />
     </main>
   );
 }

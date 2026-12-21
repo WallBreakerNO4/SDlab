@@ -553,6 +553,18 @@
     "storageUnavailableNotice": "当前浏览器无法保存本地进度，本局为一次性体验，刷新或关闭页面后不会保留进度与结果。",
     "resumingButton": "正在恢复…",
     "resumeError": "恢复上次进度失败，请稍后重试。",
-    "resumeRedrawnNotice": "部分未提交的候选图已不可见，已按当前权限重新抽取了一组候选。"
+    "resumeRedrawnNotice": "部分未提交的候选图已不可见，已按当前权限重新抽取了一组候选。",
+    "resultFavoriteAdd": "收藏画师串",
+    "resultFavorited": "已收藏",
+    "resultFavoriteAddAria": "收藏画师串",
+    "resultFavoriteRemoveAria": "取消收藏画师串",
+    "resultFavoriteAddedToast": "已收藏该画师串",
+    "resultFavoriteRemovedToast": "已取消收藏",
+    "resultFavoriteFailedToast": "收藏操作失败，请稍后重试。",
+    "resultCompareModels": "模型对比",
+    "resultFavoriteAndCompare": "收藏并对比",
+    "resultFavoriteAndComparePending": "正在收藏…",
+    "resultFavoriteAndCompareFailedToast": "收藏失败，无法进入模型对比，请稍后重试。",
+    "resultViewModelRow": "查看评测位置"
   }
 }

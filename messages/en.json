@@ -553,6 +553,18 @@
     "storageUnavailableNotice": "This browser can't save local progress. This session is a one-time experience — progress and results won't be kept after you refresh or close the page.",
     "resumingButton": "Resuming…",
     "resumeError": "Couldn't restore your last session. Please try again.",
-    "resumeRedrawnNotice": "Some unsubmitted candidate images are no longer visible, so a new group was drawn based on your current permissions."
+    "resumeRedrawnNotice": "Some unsubmitted candidate images are no longer visible, so a new group was drawn based on your current permissions.",
+    "resultFavoriteAdd": "Favorite style",
+    "resultFavorited": "Favorited",
+    "resultFavoriteAddAria": "Favorite this style",
+    "resultFavoriteRemoveAria": "Remove this style from favorites",
+    "resultFavoriteAddedToast": "Added style to favorites",
+    "resultFavoriteRemovedToast": "Removed from favorites",
+    "resultFavoriteFailedToast": "Failed to update favorite. Please try again.",
+    "resultCompareModels": "Compare models",
+    "resultFavoriteAndCompare": "Favorite & compare",
+    "resultFavoriteAndComparePending": "Favoriting…",
+    "resultFavoriteAndCompareFailedToast": "Failed to save favorite for comparison. Please try again.",
+    "resultViewModelRow": "View in benchmark"
   }
 }
