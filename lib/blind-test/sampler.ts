@@ -1,15 +1,28 @@
 import { isValidRunDir } from "../comfyui-types";
 import {
+  makeComboId,
+  parseComboId,
   serializeStableImageId,
   type BlindCatalogModel,
+  type BlindComboHistoryEntry,
   type BlindImageVariantRef,
   type BlindRawCellCandidate,
+  type BlindSamplerSlotKind,
   type BlindTestMode,
 } from "./types";
 
-export const BLIND_GROUP_SIZE = 4;
+export type { BlindSamplerSlotKind } from "./types";
 
-export type BlindSamplerSlotKind = "new" | "recheck" | "cross_model";
+export const BLIND_GROUP_SIZE = 4;
+export const BLIND_RECHECK_START_GROUP_INDEX = 5;
+export const BLIND_RECHECK_TARGET_COUNT = 2;
+export const BLIND_MAX_SUBJECTS_PER_COMBO = 3;
+/** 同一组合相邻两次出现之间至少间隔的完整组数（上次第 g 组，最早第 g+3 组复选）。 */
+export const BLIND_MIN_RECHECK_GROUP_GAP = 2;
+export const BLIND_CROSS_MODEL_MIN_SELECTED_SUBJECTS = 2;
+export const BLIND_MAX_CROSS_MODEL_SLOTS_PER_GROUP = 1;
+
+const RECHECK_MIN_GROUP_DIFF = BLIND_MIN_RECHECK_GROUP_GAP + 1;
 
 export interface BlindSamplerContext {
   mode: BlindTestMode;
@@ -21,6 +34,7 @@ export interface BlindSamplerContext {
   lastSubjectKey?: string | null;
   modelAppearances?: Record<string, number>;
   groupIndex?: number;
+  comboHistory?: Record<string, BlindComboHistoryEntry>;
   /** pickBalancedNewCandidates 可选：本次抽取数量，默认 BLIND_GROUP_SIZE。 */
   count?: number;
   /** pickBalancedNewCandidates 可选：已占用画师串，抽取时视为已使用。 */
@@ -194,14 +208,80 @@ function distinctStyleKeys(items: BlindNormalizedCandidate[]): Set<string> {
   return styleKeys;
 }
 
+function getComboEntry(
+  history: Record<string, BlindComboHistoryEntry>,
+  comboId: string,
+): BlindComboHistoryEntry | undefined {
+  return Object.prototype.hasOwnProperty.call(history, comboId)
+    ? history[comboId]
+    : undefined;
+}
+
+function getShownSubjectSet(entry: BlindComboHistoryEntry): Set<string> {
+  const shown = new Set<string>(entry.shown_subject_keys);
+  for (const subjectKey of entry.selected_subject_keys) {
+    shown.add(subjectKey);
+  }
+  return shown;
+}
+
+function getSelectedSubjectCount(entry: BlindComboHistoryEntry): number {
+  return new Set(entry.selected_subject_keys).size;
+}
+
+function comboIdOfItem(item: BlindNormalizedCandidate): string {
+  return makeComboId(item.candidate.run_dir, item.candidate.style_key);
+}
+
+function isComboBlockedForSubject(
+  entry: BlindComboHistoryEntry | undefined,
+  subjectKey: string,
+): boolean {
+  if (!entry) return false;
+  const shownSubjects = getShownSubjectSet(entry);
+  return (
+    shownSubjects.size >= BLIND_MAX_SUBJECTS_PER_COMBO &&
+    !shownSubjects.has(subjectKey)
+  );
+}
+
+function isRecheckReady(
+  entry: BlindComboHistoryEntry,
+  groupIndex: number,
+): boolean {
+  return (
+    groupIndex - entry.last_shown_group_index >= RECHECK_MIN_GROUP_DIFF
+  );
+}
+
+function filterItemsForSubject(
+  items: BlindNormalizedCandidate[],
+  subjectKey: string,
+  history: Record<string, BlindComboHistoryEntry>,
+): BlindNormalizedCandidate[] {
+  return items.filter(
+    (item) =>
+      !isComboBlockedForSubject(
+        getComboEntry(history, comboIdOfItem(item)),
+        subjectKey,
+      ),
+  );
+}
+
 export function hasDrawableBlindGroup(
   pool: BlindRawCellCandidate[],
   context: Partial<BlindSamplerContext> = {},
 ): boolean {
   const normalized = filterAndNormalize(pool, context);
+  const history = context.comboHistory ?? {};
   const groups = groupBySubject(normalized);
-  for (const items of groups.values()) {
-    if (distinctStyleKeys(items).size >= BLIND_GROUP_SIZE) {
+  for (const [subjectKey, items] of groups) {
+    const availableItems = filterItemsForSubject(
+      items,
+      subjectKey,
+      history,
+    );
+    if (distinctStyleKeys(availableItems).size >= BLIND_GROUP_SIZE) {
       return true;
     }
   }
@@ -419,47 +499,343 @@ export function listDrawableCatalogModels(
   return models;
 }
 
+interface BlindRecheckCandidate {
+  entry: BlindComboHistoryEntry;
+  subjectSetSize: number;
+  lastShownGroupIndex: number;
+  items: BlindNormalizedCandidate[];
+}
+
+interface BlindPickedCandidate {
+  item: BlindNormalizedCandidate;
+  kind: BlindSamplerSlotKind;
+}
+
+function collectRecheckCandidates(
+  items: BlindNormalizedCandidate[],
+  subjectKey: string,
+  history: Record<string, BlindComboHistoryEntry>,
+  groupIndex: number,
+): { ready: BlindRecheckCandidate[]; cooling: BlindRecheckCandidate[] } {
+  const byCombo = new Map<string, BlindRecheckCandidate>();
+  for (const item of items) {
+    const comboId = comboIdOfItem(item);
+    const entry = getComboEntry(history, comboId);
+    if (!entry) continue;
+    if (getSelectedSubjectCount(entry) < 1) continue;
+    const shownSubjects = getShownSubjectSet(entry);
+    if (shownSubjects.size >= BLIND_MAX_SUBJECTS_PER_COMBO) continue;
+    if (shownSubjects.has(subjectKey)) continue;
+    let candidate = byCombo.get(comboId);
+    if (!candidate) {
+      candidate = {
+        entry,
+        subjectSetSize: shownSubjects.size,
+        lastShownGroupIndex: entry.last_shown_group_index,
+        items: [],
+      };
+      byCombo.set(comboId, candidate);
+    }
+    candidate.items.push(item);
+  }
+
+  const ready: BlindRecheckCandidate[] = [];
+  const cooling: BlindRecheckCandidate[] = [];
+  for (const candidate of byCombo.values()) {
+    if (isRecheckReady(candidate.entry, groupIndex)) {
+      ready.push(candidate);
+    } else {
+      cooling.push(candidate);
+    }
+  }
+  return { ready, cooling };
+}
+
+function getEligibleCrossModelStyleKeys(
+  history: Record<string, BlindComboHistoryEntry>,
+): Set<string> {
+  const styleKeys = new Set<string>();
+  for (const [comboId, entry] of Object.entries(history)) {
+    if (
+      getSelectedSubjectCount(entry) <
+      BLIND_CROSS_MODEL_MIN_SELECTED_SUBJECTS
+    ) {
+      continue;
+    }
+    const parsed = parseComboId(comboId);
+    if (!parsed) continue;
+    styleKeys.add(parsed.styleKey);
+  }
+  return styleKeys;
+}
+
+function collectCrossModelCandidates(
+  items: BlindNormalizedCandidate[],
+  history: Record<string, BlindComboHistoryEntry>,
+  eligibleStyleKeys: Set<string>,
+): BlindNormalizedCandidate[] {
+  if (eligibleStyleKeys.size === 0) return [];
+  return items.filter((item) => {
+    if (!eligibleStyleKeys.has(item.candidate.style_key)) return false;
+    return getComboEntry(history, comboIdOfItem(item)) === undefined;
+  });
+}
+
+function collectShownStyleKeys(
+  shownStyleKeys: Iterable<string> | undefined,
+  history: Record<string, BlindComboHistoryEntry>,
+): Set<string> {
+  const result = new Set<string>(shownStyleKeys ?? []);
+  for (const comboId of Object.keys(history)) {
+    const parsed = parseComboId(comboId);
+    if (parsed) result.add(parsed.styleKey);
+  }
+  return result;
+}
+
+function pickBalancedBlindCandidate(
+  items: BlindNormalizedCandidate[],
+  workingModelAppearances: Record<string, number>,
+  rng: () => number,
+): BlindNormalizedCandidate | null {
+  if (items.length === 0) return null;
+  const byModel = new Map<string, BlindNormalizedCandidate[]>();
+  for (const item of items) {
+    const runDir = item.candidate.run_dir;
+    const existing = byModel.get(runDir);
+    if (existing) {
+      existing.push(item);
+    } else {
+      byModel.set(runDir, [item]);
+    }
+  }
+  const models = [...byModel.keys()];
+  const minAppearances = Math.min(
+    ...models.map((runDir) => workingModelAppearances[runDir] ?? 0),
+  );
+  const leastSeenModels = models.filter(
+    (runDir) => (workingModelAppearances[runDir] ?? 0) === minAppearances,
+  );
+  const chosenModel = leastSeenModels[pickRandomIndex(leastSeenModels.length, rng)];
+  if (!chosenModel) return null;
+  const modelCandidates = byModel.get(chosenModel) ?? [];
+  return (
+    modelCandidates[pickRandomIndex(modelCandidates.length, rng)] ?? null
+  );
+}
+
 export function drawNextBlindGroup(
   pool: BlindRawCellCandidate[],
   context: BlindSamplerContext,
   rng: () => number = Math.random,
 ): BlindDrawSelection {
   const normalized = filterAndNormalize(pool, context);
+  const history = context.comboHistory ?? {};
   const groups = groupBySubject(normalized);
 
   const subjects: BlindSubjectGroup<BlindNormalizedCandidate>[] = [];
   for (const [subjectKey, items] of groups) {
-    if (distinctStyleKeys(items).size >= BLIND_GROUP_SIZE) {
-      subjects.push({ subjectKey, items });
+    const availableItems = filterItemsForSubject(items, subjectKey, history);
+    if (distinctStyleKeys(availableItems).size >= BLIND_GROUP_SIZE) {
+      subjects.push({ subjectKey, items: availableItems });
     }
   }
-  const chosenSubject = selectNextBlindSubject(subjects, context, rng);
-  if (!chosenSubject) {
-    return { exhausted: true };
-  }
-
-  const shownStyleKeys = new Set(context.shownStyleKeys ?? []);
-  const picked = pickBalancedNormalizedCandidates(
-    chosenSubject.items,
-    {
-      shownStyleKeys,
-      modelAppearances: context.modelAppearances ?? {},
-      groupSize: BLIND_GROUP_SIZE,
-    },
-    rng,
-  );
-  if (picked.length < BLIND_GROUP_SIZE) {
+  if (subjects.length === 0) {
     return { exhausted: true };
   }
 
   const groupIndex = context.groupIndex ?? 0;
+  const mode = context.mode ?? "free";
+  const lastSubjectKey = context.lastSubjectKey ?? null;
+  const nonLastSubjects = subjects.filter(
+    (subject) => subject.subjectKey !== lastSubjectKey,
+  );
+  const baseSubjects =
+    nonLastSubjects.length > 0 ? nonLastSubjects : subjects;
+
+  const eligibleCrossStyleKeys = getEligibleCrossModelStyleKeys(history);
+  let prioritySubjects = baseSubjects;
+  if (groupIndex >= BLIND_RECHECK_START_GROUP_INDEX) {
+    const subjectsWithReadyRecheck = baseSubjects.filter(
+      (subject) =>
+        collectRecheckCandidates(
+          subject.items,
+          subject.subjectKey,
+          history,
+          groupIndex,
+        ).ready.length > 0,
+    );
+    if (subjectsWithReadyRecheck.length > 0) {
+      prioritySubjects = subjectsWithReadyRecheck;
+    }
+  }
+  if (prioritySubjects === baseSubjects && mode === "free") {
+    const subjectsWithCrossModel = baseSubjects.filter(
+      (subject) =>
+        collectCrossModelCandidates(
+          subject.items,
+          history,
+          eligibleCrossStyleKeys,
+        ).length > 0,
+    );
+    if (subjectsWithCrossModel.length > 0) {
+      prioritySubjects = subjectsWithCrossModel;
+    }
+  }
+
+  const chosenSubject = selectNextBlindSubject(prioritySubjects, context, rng);
+  if (!chosenSubject) {
+    return { exhausted: true };
+  }
+
+  const workingModelAppearances: Record<string, number> = {
+    ...(context.modelAppearances ?? {}),
+  };
+  const shownStyleKeys = collectShownStyleKeys(
+    context.shownStyleKeys,
+    history,
+  );
+  const usedStyleKeys = new Set<string>();
+  const usedVariantKeys = new Set<string>();
+  const picked: BlindPickedCandidate[] = [];
+  let recheckCount = 0;
+  let crossModelCount = 0;
+
+  const addPicked = (
+    item: BlindNormalizedCandidate,
+    kind: BlindSamplerSlotKind,
+  ): void => {
+    picked.push({ item, kind });
+    usedStyleKeys.add(item.candidate.style_key);
+    for (const key of item.variantImageKeys) {
+      usedVariantKeys.add(key);
+    }
+    workingModelAppearances[item.candidate.run_dir] =
+      (workingModelAppearances[item.candidate.run_dir] ?? 0) + 1;
+  };
+
+  const itemAvailableInGroup = (item: BlindNormalizedCandidate): boolean =>
+    !usedStyleKeys.has(item.candidate.style_key) &&
+    item.variantImageKeys.every((key) => !usedVariantKeys.has(key));
+
+  const tryPickRecheck = (candidate: BlindRecheckCandidate): boolean => {
+    if (picked.length >= BLIND_GROUP_SIZE) return false;
+    if (recheckCount >= BLIND_RECHECK_TARGET_COUNT) return false;
+    const availableItems = candidate.items.filter(itemAvailableInGroup);
+    const chosen =
+      availableItems[pickRandomIndex(availableItems.length, rng)];
+    if (!chosen) return false;
+    addPicked(chosen, "recheck");
+    recheckCount += 1;
+    return true;
+  };
+
+  const recheckCandidates = collectRecheckCandidates(
+    chosenSubject.items,
+    chosenSubject.subjectKey,
+    history,
+    groupIndex,
+  );
+  if (groupIndex >= BLIND_RECHECK_START_GROUP_INDEX) {
+    const shuffledReady = shuffle(recheckCandidates.ready, rng);
+    shuffledReady.sort((a, b) => {
+      if (a.subjectSetSize !== b.subjectSetSize) {
+        return a.subjectSetSize - b.subjectSetSize;
+      }
+      return a.lastShownGroupIndex - b.lastShownGroupIndex;
+    });
+    for (const candidate of shuffledReady) {
+      if (recheckCount >= BLIND_RECHECK_TARGET_COUNT) break;
+      if (picked.length >= BLIND_GROUP_SIZE) break;
+      tryPickRecheck(candidate);
+    }
+  }
+
+  if (
+    mode === "free" &&
+    crossModelCount < BLIND_MAX_CROSS_MODEL_SLOTS_PER_GROUP &&
+    picked.length < BLIND_GROUP_SIZE
+  ) {
+    const eligibleCrossModelItems = collectCrossModelCandidates(
+      chosenSubject.items,
+      history,
+      eligibleCrossStyleKeys,
+    ).filter(itemAvailableInGroup);
+    const crossModelPick = pickBalancedBlindCandidate(
+      eligibleCrossModelItems,
+      workingModelAppearances,
+      rng,
+    );
+    if (crossModelPick) {
+      addPicked(crossModelPick, "cross_model");
+      crossModelCount += 1;
+    }
+  }
+
+  const getItemTier = (item: BlindNormalizedCandidate): 1 | 2 | 3 | 4 => {
+    const styleKey = item.candidate.style_key;
+    if (!shownStyleKeys.has(styleKey)) return 1;
+    const entry = getComboEntry(history, comboIdOfItem(item));
+    if (!entry) return 2;
+    if (isRecheckReady(entry, groupIndex)) return 3;
+    return 4;
+  };
+
+  const fillWithTiers = (maxTier: 1 | 2 | 3 | 4): void => {
+    for (let tier = 1; tier <= maxTier; tier += 1) {
+      while (picked.length < BLIND_GROUP_SIZE) {
+        const tierItems = chosenSubject.items.filter(
+          (item) =>
+            itemAvailableInGroup(item) && getItemTier(item) === tier,
+        );
+        if (tierItems.length === 0) break;
+        const chosen = pickBalancedBlindCandidate(
+          tierItems,
+          workingModelAppearances,
+          rng,
+        );
+        if (!chosen) break;
+        addPicked(chosen, "new");
+      }
+      if (picked.length >= BLIND_GROUP_SIZE) break;
+    }
+  };
+
+  fillWithTiers(3);
+
+  if (
+    picked.length < BLIND_GROUP_SIZE &&
+    groupIndex >= BLIND_RECHECK_START_GROUP_INDEX &&
+    recheckCount < BLIND_RECHECK_TARGET_COUNT
+  ) {
+    const shuffledCooling = shuffle(recheckCandidates.cooling, rng);
+    shuffledCooling.sort((a, b) => {
+      if (a.lastShownGroupIndex !== b.lastShownGroupIndex) {
+        return a.lastShownGroupIndex - b.lastShownGroupIndex;
+      }
+      return a.subjectSetSize - b.subjectSetSize;
+    });
+    for (const candidate of shuffledCooling) {
+      if (recheckCount >= BLIND_RECHECK_TARGET_COUNT) break;
+      if (picked.length >= BLIND_GROUP_SIZE) break;
+      tryPickRecheck(candidate);
+    }
+  }
+
+  if (picked.length < BLIND_GROUP_SIZE) {
+    fillWithTiers(4);
+  }
+  if (picked.length < BLIND_GROUP_SIZE) {
+    return { exhausted: true };
+  }
+
   const shuffledPicked = shuffle(picked, rng);
   const candidates: BlindDrawnCandidate[] = shuffledPicked.map(
-    (item, slotIndex) => ({
+    (entry, slotIndex) => ({
       slot_index: slotIndex,
-      slot_id: `slot-${groupIndex}-${slotIndex}-${item.primaryCacheKey}`,
-      candidate: item.candidate,
-      slot_kind: "new",
+      slot_id: `slot-${groupIndex}-${slotIndex}-${entry.item.primaryCacheKey}`,
+      candidate: entry.item.candidate,
+      slot_kind: entry.kind,
     }),
   );
 

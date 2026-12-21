@@ -687,6 +687,7 @@ export async function drawBlindTestGroup(
     lastSubjectKey: body.last_subject_key ?? null,
     modelAppearances: body.model_appearances ?? {},
     groupIndex: body.group_index ?? 0,
+    comboHistory: body.combo_history,
   });
 
   if (selection.exhausted) {

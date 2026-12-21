@@ -1,8 +1,12 @@
 import { isValidRunDir } from "../comfyui-types";
 import { isStyleKey } from "../style-favorites";
 import {
+  parseComboId,
   parseStableImageId,
+  type BlindComboHistoryEntry,
   type BlindDrawRequest,
+  type BlindGroupSubmission,
+  type BlindSessionState,
   type BlindTestMode,
 } from "./types";
 
@@ -33,6 +37,98 @@ function parseStringArray(
     result.push(item);
   }
   return result;
+}
+
+function parseSubjectKeyArray(value: unknown): string[] | null {
+  return parseStringArray(value, (item) => item.length > 0);
+}
+
+function parseComboHistory(
+  value: unknown,
+): Record<string, BlindComboHistoryEntry> | null {
+  if (!isRecord(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_LIST_ITEMS) return null;
+  const history: Record<string, BlindComboHistoryEntry> = {};
+  for (const [comboId, rawEntry] of entries) {
+    if (parseComboId(comboId) === null) return null;
+    if (!isRecord(rawEntry)) return null;
+    const shownSubjectKeys = parseSubjectKeyArray(
+      rawEntry.shown_subject_keys,
+    );
+    if (!shownSubjectKeys) return null;
+    const selectedSubjectKeys = parseSubjectKeyArray(
+      rawEntry.selected_subject_keys,
+    );
+    if (!selectedSubjectKeys) return null;
+    if (!isNonNegativeInteger(rawEntry.last_shown_group_index)) return null;
+    history[comboId] = {
+      shown_subject_keys: shownSubjectKeys,
+      selected_subject_keys: selectedSubjectKeys,
+      last_shown_group_index: rawEntry.last_shown_group_index,
+    };
+  }
+  return history;
+}
+
+export function deriveComboHistoryFromSubmissions(
+  submissions: BlindGroupSubmission[],
+): Record<string, BlindComboHistoryEntry> {
+  const history: Record<string, BlindComboHistoryEntry> = {};
+  for (const submission of submissions) {
+    const skipped = submission.skipped === true;
+    const selectedSlots = new Set(submission.selected_slot_indexes);
+    for (const candidate of submission.candidates) {
+      const comboId = candidate.combo_id;
+      if (parseComboId(comboId) === null) continue;
+      let entry = history[comboId];
+      if (!entry) {
+        entry = {
+          shown_subject_keys: [],
+          selected_subject_keys: [],
+          last_shown_group_index: submission.group_index,
+        };
+        history[comboId] = entry;
+      }
+      if (!entry.shown_subject_keys.includes(submission.subject_key)) {
+        entry.shown_subject_keys.push(submission.subject_key);
+      }
+      if (
+        !skipped &&
+        selectedSlots.has(candidate.slot_index) &&
+        !entry.selected_subject_keys.includes(submission.subject_key)
+      ) {
+        entry.selected_subject_keys.push(submission.subject_key);
+      }
+      entry.last_shown_group_index = Math.max(
+        entry.last_shown_group_index,
+        submission.group_index,
+      );
+    }
+  }
+  return history;
+}
+
+export function buildBlindDrawRequest(
+  state: BlindSessionState,
+  groupIndex: number,
+  options?: { excludeNsfwInSession?: boolean },
+): BlindDrawRequest {
+  const request: BlindDrawRequest = {
+    mode: state.mode,
+    target_run_dir: state.target_run_dir,
+    shown_image_keys: [...state.shown_image_keys],
+    shown_style_keys: [...state.shown_style_keys],
+    shown_subject_keys: [...state.shown_subject_keys],
+    last_subject_key: state.last_subject_key,
+    model_appearances: { ...state.model_appearances },
+    group_index: groupIndex,
+    combo_history: deriveComboHistoryFromSubmissions(state.submissions),
+  };
+  if (options?.excludeNsfwInSession !== undefined) {
+    request.exclude_nsfw_in_session = options.excludeNsfwInSession;
+  }
+  return request;
 }
 
 export function parseBlindDrawRequest(
@@ -128,6 +224,12 @@ export function parseBlindDrawRequest(
   if (value.group_index !== undefined) {
     if (!isNonNegativeInteger(value.group_index)) return null;
     parsed.group_index = value.group_index;
+  }
+
+  if (value.combo_history !== undefined) {
+    const comboHistory = parseComboHistory(value.combo_history);
+    if (!comboHistory) return null;
+    parsed.combo_history = comboHistory;
   }
 
   return parsed;

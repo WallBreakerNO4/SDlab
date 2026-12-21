@@ -3,6 +3,17 @@ import { isStyleKey } from "../style-favorites";
 
 export type BlindTestMode = "free" | "model";
 
+export type BlindSamplerSlotKind = "new" | "recheck" | "cross_model";
+
+export interface BlindComboHistoryEntry {
+  /** 本局中该组合已展示过的所有不同题材（含有效提交与跳过） */
+  shown_subject_keys: string[];
+  /** 本局中该组合被有效选中的所有不同题材（仅有效提交中选中计入） */
+  selected_subject_keys: string[];
+  /** 本局中该组合最后一次出现的 0-based 组号（含有效提交与跳过） */
+  last_shown_group_index: number;
+}
+
 export type BlindSessionStatus = "picking" | "revealed";
 
 export type BlindSummaryReason = "invite" | "manual" | "exhausted";
@@ -174,6 +185,7 @@ export interface BlindDrawRequest {
   last_subject_key?: string | null;
   model_appearances?: Record<string, number>;
   group_index?: number;
+  combo_history?: Record<string, BlindComboHistoryEntry>;
 }
 
 export type BlindDrawResponse =

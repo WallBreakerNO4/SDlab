@@ -26,6 +26,7 @@ import {
   rollbackToPreviousGroup,
   togglePickingSlot,
 } from "@/lib/blind-test/session";
+import { buildBlindDrawRequest } from "@/lib/blind-test/draw-request";
 import {
   createPersistedInProgressFromFlow,
   createPersistedRevealedResult,
@@ -48,7 +49,6 @@ import {
   type BlindCandidateCard,
   type BlindCandidateImage,
   type BlindCatalogResponse,
-  type BlindDrawRequest,
   type BlindDrawResponse,
   type BlindGroup,
   type BlindGroupSubmissionAction,
@@ -440,16 +440,7 @@ export function BlindTestClient() {
     state: BlindSessionState,
     groupIndex: number,
   ): Promise<BlindDrawResponse | null> {
-    const body: BlindDrawRequest = {
-      mode: state.mode,
-      target_run_dir: state.target_run_dir,
-      shown_image_keys: state.shown_image_keys,
-      shown_style_keys: state.shown_style_keys,
-      shown_subject_keys: state.shown_subject_keys,
-      last_subject_key: state.last_subject_key,
-      model_appearances: state.model_appearances,
-      group_index: groupIndex,
-    };
+    const body = buildBlindDrawRequest(state, groupIndex);
 
     try {
       const response = await fetch("/api/blind-test/draw", {
