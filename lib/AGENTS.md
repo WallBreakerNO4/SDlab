@@ -42,6 +42,7 @@
 | 画师串收藏数据层        | `style-favorites.ts`      | `StyleKey` / `StyleItem` / `StyleFavoriteEntry` 类型与 guard + `fetchStyleFavorites()` / `upsertStyleFavorite()` / `deleteStyleFavorite()` 薄函数 |
 | 模型对比共享合约        | `style-comparison.ts`     | 目录/详情/slice 类型与 guard、keyset cursor、上限解析、cache URL 与客户端纯函数；目录 `status`/`published_at` 归一化（缺失按已完结），`getVisibleModels()` 只保留已完结评测 |
 | 已发布模型目录缓存      | `style-comparison-server.ts` | `server-only`；查询已发布 run + X columns，`unstable_cache` 5 分钟 |
+| 画风盲测领域与服务端数据层 | `blind-test/`（子目录） | 类型/可见性/抽样/会话排名/本地存储/登录衔接与服务端数据层；模块索引与红线见 `lib/blind-test/AGENTS.md` |
 
 ## 约定(本目录特有)
 

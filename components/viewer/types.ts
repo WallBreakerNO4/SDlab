@@ -1,6 +1,11 @@
 import type { ReactNode } from "react";
 
-export type ViewerSource = "home" | "model-detail" | "favorites" | "generic";
+export type ViewerSource =
+  | "home"
+  | "model-detail"
+  | "favorites"
+  | "blind-test"
+  | "generic";
 
 export type ViewerNavigationAxis = "scene" | "artist";
 
@@ -51,6 +56,14 @@ const DEFAULT_VIEWER_CAPABILITIES: Record<ViewerSource, ViewerCapabilities> = {
     canSwipeNavigate: true,
     canZoom: true,
     allowInfoPanel: true,
+  },
+  "blind-test": {
+    canNavigateItems: true,
+    canSwitchAxis: false,
+    canToggleChrome: true,
+    canSwipeNavigate: true,
+    canZoom: true,
+    allowInfoPanel: false,
   },
   generic: {
     canNavigateItems: true,

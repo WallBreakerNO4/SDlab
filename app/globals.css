@@ -254,6 +254,13 @@
   }
 }
 
+/* ── Blind Test Immersive Mode ── */
+
+body:has([data-blind-test-immersive="true"]) [data-site-header="true"],
+body:has([data-blind-test-immersive="true"]) [data-site-footer="true"] {
+  display: none;
+}
+
 /* ── Reduced Motion ── */
 
 @media (prefers-reduced-motion: reduce) {

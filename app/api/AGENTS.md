@@ -5,7 +5,7 @@
 
 ## 概览
 
-- 本目录放 Web 侧服务端 route：ComfyUI run 查询、浏览者偏好/收藏/模型对比、R2 对象代理与 telemetry；子目录只补充各自 payload 细节。
+- 本目录放 Web 侧服务端 route：ComfyUI run 查询、浏览者偏好/收藏/模型对比、画风盲测、R2 对象代理与 telemetry；子目录只补充各自 payload 细节。
 
 ## 去哪儿看
 
@@ -18,6 +18,7 @@
 | 画师串收藏 API     | `app/api/viewer/style-favorites/route.ts`、`app/api/viewer/style-favorites/[styleKey]/route.ts` | GET 列表 / PUT upsert / DELETE；未登录 401 |
 | 模型对比目录/详情  | `app/api/viewer/style-comparison/route.ts`、`app/api/viewer/style-comparison/[styleKey]/route.ts` | keyset 分页（每页最多 40）+ 已发布模型目录（含 `status`） |
 | 模型对比 slice     | `app/api/viewer/style-comparison/slice/route.ts` | 最多 40 个 style keys / 12 个 run dirs，返回 placement + media grants |
+| 画风盲测 API       | `app/api/blind-test/catalog/route.ts`、`draw/route.ts`、`reveal/route.ts`、`resolve/route.ts` | 目录 / 抽样与替换槽位 / 揭晓 / 图片解析；`runtime = "nodejs"`，响应 `Cache-Control: no-store` |
 | Web Vitals 上报    | `app/api/telemetry/web-vitals/route.ts` | 接收并 `console.log` 记录，204 空响应，不落库 |
 | 共享鉴权客户端   | `lib/supabase-auth.ts`                 | `createSupabaseAuthClient()`              |
 | 浏览者偏好鉴权   | `lib/server-user-preferences.ts`       | `requireViewerForPreferenceWrite()` + `setViewerShowNsfwPreference()` |
